@@ -1,0 +1,251 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: autogpt
+spec:
+  title: AutoGPT
+  url: https://agpt.co/
+  gitRepo: https://github.com/Significant-Gravitas/AutoGPT
+  author: Sealos
+  description: Self-hosted AI agent platform for building, running, and sharing autonomous workflows.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/autogpt/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/autogpt/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/autogpt/website-screenshot.webp
+  templateType: inline
+  locale: en
+  i18n:
+    zh:
+      description: 可自托管的 AI Agent 平台，用于构建、运行和共享自动化工作流。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/autogpt/README_zh.md
+  categories:
+    - ai
+  defaults:
+    app_host:
+      type: string
+      value: autogpt-${{ random(8) }}
+    app_name:
+      type: string
+      value: autogpt-${{ random(8) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-optvn-sealosvn-configurevn-authvn-permissionsvn-sh: |
+    #!/bin/sh
+    set -eu
+
+    ready_file=/run/autogpt/ready
+    runtime_env=/data/config/runtime.env
+    attempts=0
+
+    while [ ! -f "$ready_file" ]; do
+      attempts=$((attempts + 1))
+      if [ "$attempts" -ge 600 ]; then
+        echo "AutoGPT bootstrap did not become ready within 600 seconds" >&2
+        exit 1
+      fi
+      sleep 1
+    done
+
+    POSTGRES_PASSWORD="$(sed -n 's/^POSTGRES_PASSWORD=//p' "$runtime_env")"
+    if [ -z "$POSTGRES_PASSWORD" ]; then
+      echo "POSTGRES_PASSWORD is missing from the AutoGPT runtime configuration" >&2
+      exit 1
+    fi
+    export PGPASSWORD="$POSTGRES_PASSWORD"
+    unset POSTGRES_PASSWORD
+
+    /usr/lib/postgresql/15/bin/psql \
+      --host=127.0.0.1 \
+      --port=5432 \
+      --username=postgres \
+      --dbname=postgres \
+      --set=ON_ERROR_STOP=1 \
+      --quiet <<'SQL'
+    GRANT EXECUTE ON FUNCTION platform.is_auth_access_blocked(text, text[]) TO autogpt_frontend;
+    GRANT EXECUTE ON FUNCTION platform.record_auth_ip_event(text, text, text, text) TO autogpt_frontend;
+    GRANT SELECT ON TABLE platform."UserAuthAccessBlock" TO autogpt_frontend;
+    GRANT INSERT ON TABLE platform."UserAuthIPEvent" TO autogpt_frontend;
+    SQL
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: significantgravitas/autogpt:v0.12.1
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    app: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  minReadySeconds: 10
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: significantgravitas/autogpt:v0.12.1
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: AUTOGPT_PUBLIC_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: AUTH_ALLOW_NEW_ACCOUNTS
+              value: 'true'
+            - name: AUTH_REQUIRE_EMAIL_VERIFICATION
+              value: 'false'
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          lifecycle:
+            postStart:
+              exec:
+                command:
+                  - /bin/sh
+                  - /opt/sealos/configure-auth-permissions.sh
+          resources:
+            requests:
+              cpu: 800m
+              memory: 1638Mi
+            limits:
+              cpu: 8
+              memory: 16384Mi
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            failureThreshold: 180
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+            - name: vn-devvn-shm
+              mountPath: /dev/shm
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/sealos/configure-auth-permissions.sh
+              subPath: vn-optvn-sealosvn-configurevn-authvn-permissionsvn-sh
+              readOnly: true
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+    - metadata:
+        name: vn-devvn-shm
+        annotations:
+          path: /dev/shm
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    app: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 3000
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/autogpt/logo.png
+  name: AutoGPT
+  type: link
