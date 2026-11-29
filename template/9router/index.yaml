@@ -1,0 +1,248 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: 9router
+spec:
+  title: 9Router
+  url: https://9router.com
+  gitRepo: https://github.com/decolua/9router
+  author: Sealos
+  description: AI model router with an OpenAI-compatible gateway, provider fallback, usage insights, and a self-hosted dashboard.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/9router/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/9router/logo.svg
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/9router/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - ai
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: router9-${{ random(8) }}
+    app_host:
+      type: string
+      value: router9-${{ random(8) }}
+    jwt_secret:
+      type: string
+      value: ${{ random(64) }}
+    api_key_secret:
+      type: string
+      value: ${{ random(64) }}
+    machine_id_salt:
+      type: string
+      value: ${{ random(32) }}
+  inputs:
+    initial_password:
+      description: Password for the first dashboard login. Use at least 12 characters and change it after deployment.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: AI 模型路由服务，提供 OpenAI 兼容网关、供应商故障转移、用量分析和自托管管理面板。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/9router/README_zh.md
+      inputs:
+        initial_password:
+          description: 管理面板首次登录密码。请使用至少 12 个字符，并在部署后修改。
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: decolua/9router:0.5.123
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: "Live test: 1 CPU throttled about 40% of CFS periods during startup; 2 CPU passed with zero throttling. Memory settled near 59Mi under a 128Mi limit."
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  minReadySeconds: 10
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: decolua/9router:0.5.123
+          imagePullPolicy: IfNotPresent
+          command:
+            - node
+          args:
+            - custom-server.js
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: '20128'
+            - name: HOSTNAME
+              value: 0.0.0.0
+            - name: HOME
+              value: /app/data-home
+            - name: DATA_DIR
+              value: /app/data
+            - name: JWT_SECRET
+              value: ${{ defaults.jwt_secret }}
+            - name: INITIAL_PASSWORD
+              value: ${{ inputs.initial_password }}
+            - name: API_KEY_SECRET
+              value: ${{ defaults.api_key_secret }}
+            - name: MACHINE_ID_SALT
+              value: ${{ defaults.machine_id_salt }}
+            - name: AUTH_COOKIE_SECURE
+              value: 'true'
+            - name: BASE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: NEXT_PUBLIC_BASE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: CLOUD_URL
+              value: https://9router.com
+            - name: NEXT_PUBLIC_CLOUD_URL
+              value: https://9router.com
+            - name: ENABLE_REQUEST_LOGS
+              value: 'false'
+            - name: OBSERVABILITY_ENABLED
+              value: 'false'
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 20128
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 200m
+              memory: 12Mi
+            limits:
+              cpu: 2
+              memory: 128Mi
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-appvn-data
+              mountPath: /app/data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-appvn-data
+        annotations:
+          path: /app/data
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/9router/logo.svg
+  name: 9Router
+  type: link
