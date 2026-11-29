@@ -1,0 +1,335 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: karakeep
+spec:
+  title: Karakeep
+  url: https://karakeep.app
+  gitRepo: https://github.com/karakeep-app/karakeep
+  author: Sealos
+  description: Self-hosted bookmark manager with full-text search, automatic tagging, full-page archiving, and screenshots.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/karakeep/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/karakeep/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/karakeep/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: karakeep-${{ random(8) }}
+    app_host:
+      type: string
+      value: karakeep-${{ random(8) }}
+    nextauth_secret:
+      type: string
+      value: ${{ random(48) }}
+    meili_master_key:
+      type: string
+      value: ${{ random(48) }}
+  i18n:
+    zh:
+      description: 自托管书签管理器，支持全文搜索、自动标签、整页归档和网页截图。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/karakeep/README_zh.md
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/karakeep-app/karakeep:0.35.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: "Live test: Karakeep at 3 CPU / 2048Mi / 500Mi-2Gi ephemeral storage, Chrome at 1 CPU / 1024Mi / 1Gi-5Gi, and Meilisearch at 1 CPU / 1024Mi / 100Mi-1Gi reached 3/3 Ready with zero restarts. The namespace LimitRange defaults each container to 100Mi ephemeral storage, which evicted Chrome during a 4.9 MB page crawl; explicit limits fixed the eviction. A 60-second window across 65 page transitions added zero CFS throttled periods in all three containers, used 13.8m, 0.5m, and 0.1m average CPU, and kept memory near 636Mi, 229Mi, and 22Mi. An RFC 9110 crawl produced a 1,689,330-byte full-page archive, a 1,745,690-byte PDF, a 135,744-byte screenshot, and a 5,798-byte readable HTML asset; search returned the bookmark, and a Pod restart preserved the account, bookmark, all four attachments, search, and Reader content."
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  minReadySeconds: 10
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/karakeep-app/karakeep:0.35.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: DATA_DIR
+              value: /data
+            - name: NEXTAUTH_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: NEXTAUTH_SECRET
+              value: ${{ defaults.nextauth_secret }}
+            - name: MEILI_ADDR
+              value: http://127.0.0.1:7700
+            - name: MEILI_MASTER_KEY
+              value: ${{ defaults.meili_master_key }}
+            - name: BROWSER_WEB_URL
+              value: http://127.0.0.1:9222
+            - name: CRAWLER_FULL_PAGE_ARCHIVE
+              value: 'true'
+            - name: CRAWLER_STORE_PDF
+              value: 'true'
+            - name: CRAWLER_ENABLE_ADBLOCKER
+              value: 'false'
+            - name: CRAWLER_FULL_PAGE_ARCHIVE_MAX_SIZE_MB
+              value: '32'
+            - name: CRAWLER_PARSER_MEM_LIMIT_MB
+              value: '768'
+            - name: CRAWLER_SCREENSHOT_TIMEOUT_SEC
+              value: '30'
+            - name: CRAWLER_JOB_TIMEOUT_SEC
+              value: '300'
+            - name: CRAWLER_PARSE_TIMEOUT_SEC
+              value: '180'
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 300m
+              memory: 204Mi
+              ephemeral-storage: 500Mi
+            limits:
+              cpu: 3
+              memory: 2048Mi
+              ephemeral-storage: 2Gi
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+        - name: chrome
+          image: ghcr.io/karakeep-app/karakeep-chrome:158.0.8127.88-r2
+          imagePullPolicy: IfNotPresent
+          args:
+            - --disable-gpu
+            - --disable-dev-shm-usage
+            - --hide-scrollbars
+            - --disable-blink-features=AutomationControlled
+            - --window-size=1440,900
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: chrome
+              containerPort: 9222
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 102Mi
+              ephemeral-storage: 1Gi
+            limits:
+              cpu: 1
+              memory: 1024Mi
+              ephemeral-storage: 5Gi
+          startupProbe:
+            httpGet:
+              path: /json/version
+              port: chrome
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /json/version
+              port: chrome
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-devvn-shm
+              mountPath: /dev/shm
+        - name: meilisearch
+          image: getmeili/meilisearch:v1.55.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: MEILI_MASTER_KEY
+              value: ${{ defaults.meili_master_key }}
+            - name: MEILI_ENV
+              value: production
+            - name: MEILI_NO_ANALYTICS
+              value: 'true'
+            - name: MEILI_HTTP_ADDR
+              value: 0.0.0.0:7700
+            - name: MEILI_DB_PATH
+              value: /meili_data/data.ms
+            - name: MEILI_MAX_INDEXING_THREADS
+              value: '1'
+            - name: MEILI_MAX_INDEXING_MEMORY
+              value: 512MiB
+            - name: MEILI_EXPERIMENTAL_REDUCE_INDEXING_MEMORY_USAGE
+              value: 'true'
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: meili
+              containerPort: 7700
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 102Mi
+              ephemeral-storage: 100Mi
+            limits:
+              cpu: 1
+              memory: 1024Mi
+              ephemeral-storage: 1Gi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: meili
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: meili
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-meilivn-data
+              mountPath: /meili_data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+    - metadata:
+        name: vn-devvn-shm
+        annotations:
+          path: /dev/shm
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+    - metadata:
+        name: vn-meilivn-data
+        annotations:
+          path: /meili_data
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/karakeep/logo.png
+  name: Karakeep
+  type: link
