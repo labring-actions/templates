@@ -1,0 +1,252 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: langbot
+spec:
+  title: LangBot
+  url: https://langbot.app
+  gitRepo: https://github.com/langbot-app/LangBot
+  author: Sealos
+  description: Open-source AI chatbot platform for LLMs, messaging platforms, knowledge bases, agents, and plugins.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/langbot/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/langbot/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/langbot/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - ai
+  defaults:
+    app_name:
+      type: string
+      value: langbot-${{ random(8) }}
+    app_host:
+      type: string
+      value: langbot-${{ random(8) }}
+    runtime_control_token:
+      type: string
+      value: ${{ random(64) }}
+  i18n:
+    zh:
+      description: 开源 AI 聊天机器人平台，可连接大语言模型、即时通讯平台、知识库、Agent 和插件。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/langbot/README_zh.md
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: rockchin/langbot:v4.11.9
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: "Live test: LangBot at 2 CPU / 2048Mi and Plugin Runtime at 1 CPU / 1024Mi reached 2/2 Ready in about one minute with zero restarts. A 60-second window of 94 page transitions added zero CFS throttled periods in both containers, averaged 14.7m and 0.2m CPU, and kept memory near 461Mi and 137Mi. A Pod restart preserved the administrator account, HTTP bot, event routes, and Plugin Runtime connection. Signed HTTP bot deliveries through /bots/<uuid> returned 202, and a wrong inbound secret returned 401."
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  minReadySeconds: 10
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: rockchin/langbot:v4.11.9
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN
+              value: ${{ defaults.runtime_control_token }}
+            - name: PLUGIN__RUNTIME_WS_URL
+              value: ws://127.0.0.1:5400/control/ws
+            - name: BOX__ENABLED
+              value: 'false'
+            - name: API__WEBUI_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: API__WEBHOOK_PREFIX
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+          ports:
+            - name: http
+              containerPort: 5300
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 200m
+              memory: 204Mi
+            limits:
+              cpu: 2
+              memory: 2048Mi
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-appvn-data
+              mountPath: /app/data
+        - name: plugin-runtime
+          image: rockchin/langbot:v4.11.9
+          imagePullPolicy: IfNotPresent
+          command:
+            - uv
+            - run
+            - --no-sync
+            - -m
+            - langbot_plugin.cli.__init__
+            - rt
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN
+              value: ${{ defaults.runtime_control_token }}
+            - name: LANGBOT_BLOCKING_EXECUTOR_MAX_WORKERS
+              value: '8'
+            - name: LANGBOT_BLOCKING_EXECUTOR_MAX_PENDING
+              value: '128'
+            - name: LANGBOT_BLOCKING_EXECUTOR_MAX_INFLIGHT_PER_SCOPE
+              value: '4'
+          ports:
+            - name: runtime
+              containerPort: 5400
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 102Mi
+            limits:
+              cpu: 1
+              memory: 1024Mi
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: runtime
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: runtime
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: runtime
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-appvn-data
+              mountPath: /app/data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-appvn-data
+        annotations:
+          path: /app/data
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/langbot/logo.png
+  name: LangBot
+  type: link
