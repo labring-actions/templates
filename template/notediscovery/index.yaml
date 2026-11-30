@@ -1,0 +1,249 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: notediscovery
+spec:
+  title: NoteDiscovery
+  url: https://www.notediscovery.com
+  gitRepo: https://github.com/gamosoft/NoteDiscovery
+  author: Sealos
+  description: A self-hosted knowledge base that stores every note as plain Markdown, with full-text search, backlinks, graph view, drawing, sharing, and MCP support.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/notediscovery/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/notediscovery/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/notediscovery/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: notediscovery-${{ random(8) }}
+    app_host:
+      type: string
+      value: notediscovery-${{ random(8) }}
+    secret_key:
+      type: string
+      value: ${{ random(64) }}
+  inputs:
+    authentication_password:
+      description: Password for the single NoteDiscovery account. Required before exposing the instance to the internet.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 自托管知识库，每篇笔记以纯 Markdown 保存，支持全文搜索、反向链接、关系图、绘图、分享和 MCP。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/notediscovery/README_zh.md
+      inputs:
+        authentication_password:
+          description: NoteDiscovery 单用户账号的登录密码，对公网开放前必须设置。
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/gamosoft/notediscovery:0.36.2
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: 'Live Sealos test for NoteDiscovery 0.36.2 on 2026-12-01: idle use was 48m CPU and 48Mi memory after restart; 138 CFS periods accumulated 3 throttled periods and 6.97ms throttled time under the 1 CPU limit. Password login, API search, note and plugin persistence across a Pod recreation, and plugin-directory writes passed with zero application restarts.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: prepare-data
+          image: ghcr.io/gamosoft/notediscovery:0.36.2
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              mkdir -p /app/data/notes /app/data/plugins
+              if [ ! -f /app/data/plugins/note_stats.py ]; then
+                cp -R /app/plugins/. /app/data/plugins/
+              fi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-appvn-data
+              mountPath: /app/data
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/gamosoft/notediscovery:0.36.2
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: PORT
+              value: '8000'
+            - name: AUTHENTICATION_ENABLED
+              value: 'true'
+            - name: AUTHENTICATION_PASSWORD
+              value: ${{ inputs.authentication_password }}
+            - name: AUTHENTICATION_SECRET_KEY
+              value: ${{ defaults.secret_key }}
+            - name: SHARE_PUBLIC_ORIGIN
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: NOTES_DIR
+              value: /app/data/notes
+            - name: PLUGINS_DIR
+              value: /app/data/plugins
+            - name: MCP_ENABLED
+              value: 'false'
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 51Mi
+            limits:
+              cpu: 1
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-appvn-data
+              mountPath: /app/data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-appvn-data
+        annotations:
+          path: /app/data
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/notediscovery/logo.png
+  name: NoteDiscovery
+  type: link
