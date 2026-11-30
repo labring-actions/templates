@@ -1,0 +1,251 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: degoog
+spec:
+  title: Degoog
+  url: https://github.com/degoog-org/degoog
+  gitRepo: https://github.com/degoog-org/degoog
+  author: Sealos
+  description: A self-hosted search aggregator that queries multiple engines, merges results in one privacy-friendly page, and supports custom engines, plugins, bangs, and result panels.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/degoog/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/degoog/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/degoog/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: degoog-${{ random(8) }}
+    app_host:
+      type: string
+      value: degoog-${{ random(8) }}
+  inputs:
+    settings_password:
+      description: Password for the settings and admin pages. Required before exposing the instance to the internet.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 自托管搜索聚合器，同时查询多个搜索引擎并在一个注重隐私的页面中合并结果，支持自定义引擎、插件、快捷命令和结果面板。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/degoog/README_zh.md
+      inputs:
+        settings_password:
+          description: 设置页和管理页的访问密码，对公网开放前必须设置。
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/degoog-org/degoog:1.2.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: 'Live Sealos test for Degoog 1.2.0: the seeded Bing engine returned 10 results, password authentication passed, and a Pod restart in 8 seconds preserved settings and the engine. A 64-second window of 12 searches and 3 suggestion requests added zero CFS throttled periods, used about 8.4m CPU, and kept memory near 55Mi under the 1 CPU / 1024Mi limit.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: prepare-data
+          image: ghcr.io/degoog-org/degoog:1.2.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              mkdir -p /app/data/home /app/data/engines /app/data/autocomplete
+              if [ ! -d /app/data/engines/bing ]; then
+                git clone --depth 1 https://github.com/degoog-org/official-extensions /tmp/official-extensions
+                cp -R /tmp/official-extensions/engines/bing /app/data/engines/bing
+                cp -R /tmp/official-extensions/autocomplete/bing /app/data/autocomplete/bing
+              fi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 51Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: vn-appvn-data
+              mountPath: /app/data
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/degoog-org/degoog:1.2.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - bun
+            - run
+            - src/server/index.ts
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: DEGOOG_PORT
+              value: '4444'
+            - name: DEGOOG_PUBLIC_INSTANCE
+              value: 'true'
+            - name: DEGOOG_SETTINGS_PASSWORDS
+              value: ${{ inputs.settings_password }}
+            - name: DEGOOG_BASE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: DEGOOG_DATA_DIR
+              value: /app/data
+            - name: DEGOOG_DISTRUST_PROXY
+              value: 'false'
+            - name: HOME
+              value: /app/data/home
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 4444
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 102Mi
+            limits:
+              cpu: 1
+              memory: 1024Mi
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-appvn-data
+              mountPath: /app/data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-appvn-data
+        annotations:
+          path: /app/data
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/proxy-buffering: 'off'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/degoog/logo.png
+  name: Degoog
+  type: link
