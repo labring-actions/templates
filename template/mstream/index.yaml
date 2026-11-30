@@ -1,0 +1,301 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: mstream
+spec:
+  title: mStream
+  url: https://mstream.io
+  gitRepo: https://github.com/IrosTheBeggar/mStream
+  author: Sealos
+  description: A self-hosted personal music streaming server with a web player, playlists, library scanning, uploads, transcoding, and official mobile clients.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/mstream/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/mstream/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/mstream/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: mstream-${{ random(8) }}
+    app_host:
+      type: string
+      value: mstream-${{ random(8) }}
+    secret_key:
+      type: string
+      value: ${{ random(64) }}
+  inputs:
+    admin_password:
+      description: Initial password for the mStream administrator account. Change it from the admin panel after the first login.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 自托管个人音乐流媒体服务器，提供 Web 播放器、播放列表、媒体库扫描、上传、转码和官方移动客户端。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/mstream/README_zh.md
+      inputs:
+        admin_password:
+          description: mStream 管理员账号的初始密码，首次登录后请在管理面板中修改。
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: lscr.io/linuxserver/mstream:6.35.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: 'Live Sealos test for mStream 6.35.0 on 2026-12-01: a 1 CPU limit throttled 119 of 610 CFS periods during the first scan; the final 2 CPU template completed three-track upload and scan with 15 throttled periods out of 376 and 889,032us throttled time. After a Pod recreation, the first login, album query, and Range request produced a 274m CPU and 90Mi kubectl top sample, with 175Mi cgroup current memory. Login, upload, scan, album API, Range streaming, and config, SQLite, and media persistence passed with zero restarts.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: seed-config
+          image: lscr.io/linuxserver/mstream:6.35.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              if [ -s /config/config.json ]; then
+                exit 0
+              fi
+              node <<'NODE'
+              const crypto = require('crypto');
+              const fs = require('fs');
+
+              const password = process.env.MSTREAM_ADMIN_PASSWORD;
+              if (!password) {
+                throw new Error('MSTREAM_ADMIN_PASSWORD is required');
+              }
+
+              fs.mkdirSync('/config', { recursive: true });
+              const salt = crypto.randomBytes(16).toString('base64');
+              const hash = crypto.pbkdf2Sync(password, salt, 15000, 32, 'sha512').toString('base64');
+              const config = {
+                port: 3000,
+                webAppDirectory: 'webapp',
+                writeLogs: true,
+                noUpload: false,
+                secret: process.env.MSTREAM_SECRET,
+                setupComplete: true,
+                adminAccess: { mode: 'all' },
+                scanOptions: {
+                  skipImg: false,
+                  scanInterval: 1.5,
+                  pause: 50,
+                  saveInterval: 500,
+                  bootScanDelay: 3
+                },
+                storage: {
+                  albumArtDirectory: '/config/album-art',
+                  dbDirectory: '/config/db',
+                  logsDirectory: '/config/logs',
+                  waveformCacheDirectory: '/config/waveform-cache'
+                },
+                folders: {
+                  library: { root: '/music' }
+                },
+                users: {
+                  admin: {
+                    password: hash,
+                    salt,
+                    admin: true,
+                    vpaths: ['library'],
+                    allowMkdir: true,
+                    allowUpload: true
+                  }
+                }
+              };
+
+              fs.writeFileSync('/config/config.json', JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
+              NODE
+          env:
+            - name: MSTREAM_ADMIN_PASSWORD
+              value: ${{ inputs.admin_password }}
+            - name: MSTREAM_SECRET
+              value: ${{ defaults.secret_key }}
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-config
+              mountPath: /config
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: lscr.io/linuxserver/mstream:6.35.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PUID
+              value: '1000'
+            - name: PGID
+              value: '1000'
+            - name: UMASK
+              value: '022'
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 200m
+              memory: 102Mi
+            limits:
+              cpu: 2
+              memory: 1024Mi
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-config
+              mountPath: /config
+            - name: vn-music
+              mountPath: /music
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-config
+        annotations:
+          path: /config
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+    - metadata:
+        name: vn-music
+        annotations:
+          path: /music
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/proxy-request-buffering: 'off'
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/mstream/logo.png
+  name: mStream
+  type: link
