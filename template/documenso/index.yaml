@@ -1,0 +1,676 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: documenso
+spec:
+  title: Documenso
+  url: https://documenso.com
+  gitRepo: https://github.com/documenso/documenso
+  author: Sealos
+  description: Open-source document signing platform for secure digital agreements, templates, recipient workflows, and audit-ready PDF signatures.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/documenso/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/documenso/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/documenso/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: documenso-${{ random(8) }}
+    app_host:
+      type: string
+      value: documenso-${{ random(8) }}
+    nextauth_secret:
+      type: string
+      value: ${{ random(64) }}
+    encryption_key:
+      type: string
+      value: ${{ random(48) }}
+    encryption_secondary_key:
+      type: string
+      value: ${{ random(48) }}
+    signing_passphrase:
+      type: string
+      value: ${{ random(40) }}
+  inputs:
+    smtp_host:
+      description: SMTP server host used for account verification and signing notifications.
+      type: string
+      required: true
+    smtp_port:
+      description: SMTP server port.
+      type: string
+      required: true
+      default: '587'
+    smtp_username:
+      description: SMTP authentication username. Leave empty for an unauthenticated SMTP relay.
+      type: string
+      required: false
+      default: ''
+    smtp_password:
+      description: SMTP authentication password.
+      type: string
+      required: false
+      default: ''
+    smtp_from_name:
+      description: Sender display name for outgoing email.
+      type: string
+      required: true
+      default: Documenso
+    smtp_from_address:
+      description: Sender email address for outgoing email.
+      type: string
+      required: true
+    smtp_secure:
+      description: Connect to SMTP with implicit TLS. Use port 465 for this mode.
+      type: boolean
+      required: false
+      default: 'false'
+    smtp_ignore_tls:
+      description: Disable STARTTLS even when the SMTP server advertises it.
+      type: boolean
+      required: false
+      default: 'false'
+    enable_s3_storage:
+      description: Store uploaded documents in Sealos object storage.
+      type: boolean
+      required: false
+      default: 'false'
+  i18n:
+    zh:
+      description: 开源的文档签署平台，支持模板、收件人流程和可审计的 PDF 电子签名。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/documenso/README_zh.md
+      inputs:
+        smtp_host:
+          description: 用于账户验证和签署通知的 SMTP 服务器地址。
+        smtp_port:
+          description: SMTP 服务器端口。
+        smtp_username:
+          description: SMTP 认证用户名。无认证的中继服务器可留空。
+        smtp_password:
+          description: SMTP 认证密码。
+        smtp_from_name:
+          description: 外发邮件的发件人显示名称。
+        smtp_from_address:
+          description: 外发邮件的发件人邮箱地址。
+        smtp_secure:
+          description: 使用隐式 TLS 连接 SMTP，通常搭配 465 端口。
+        smtp_ignore_tls:
+          description: 即使 SMTP 服务器声明支持 STARTTLS 也不启用。
+        enable_s3_storage:
+          description: 将上传文档保存到 Sealos 对象存储。
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-storage-mode
+  labels:
+    app: ${{ defaults.app_name }}-storage-mode
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage-mode
+data:
+  NEXT_PUBLIC_UPLOAD_TRANSPORT: s3
+---
+${{ else() }}
+# Local PostgreSQL storage mode when object storage is disabled.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-storage-mode
+  labels:
+    app: ${{ defaults.app_name }}-storage-mode
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage-mode
+data:
+  NEXT_PUBLIC_UPLOAD_TRANSPORT: database
+---
+${{ endif() }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    kb.io/database: postgresql-16.4.0
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  componentSpecs:
+    - componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      name: postgresql
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+  terminationPolicy: Delete
+  tolerations: []
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+  annotations:
+    docker-to-sealos.resource-override-source: 'PostgreSQL client initialization Job for the dedicated Documenso database; 500m/256Mi provides cold-start headroom for schema checks and database creation.'
+  labels:
+    app: ${{ defaults.app_name }}-pg-init
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-init
+spec:
+  completions: 1
+  parallelism: 1
+  backoffLimit: 5
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-pg-init
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-init
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pg-init
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          command:
+            - sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for attempt in $(seq 1 150); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USERNAME" -d postgres >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USERNAME" -d postgres >/dev/null
+              if ! psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USERNAME" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='documenso'" | grep -q 1; then
+                createdb -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USERNAME" documenso
+              fi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/documenso/documenso:v2.22.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: 'Sealos resource ladder for a 1 CPU/1024Mi limit uses 100m/102Mi requests; a 60-second dashboard-load burst used 6.95 CPU-seconds and held memory near 413Mi: https://github.com/documenso/documenso/blob/release/apps/docs/content/docs/self-hosting/deployment/kubernetes.mdx'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  minReadySeconds: 10
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-database
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for attempt in $(seq 1 180); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USERNAME" -d postgres >/dev/null 2>&1 && \
+                  psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USERNAME" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='documenso'" | grep -q 1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "database documenso was not created by the pg-init Job"
+              exit 1
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+        - name: init-signing-certificate
+          image: ghcr.io/documenso/documenso:v2.22.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -ec
+            - |
+              if [ -s /opt/documenso/cert.p12 ]; then
+                exit 0
+              fi
+              openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
+                -keyout /tmp/documenso-key.pem \
+                -out /tmp/documenso-cert.pem \
+                -subj "/CN=Documenso Local Signing/O=Sealos" \
+                -addext "keyUsage=critical,digitalSignature,nonRepudiation" \
+                -addext "extendedKeyUsage=emailProtection"
+              openssl pkcs12 -export \
+                -name documenso \
+                -inkey /tmp/documenso-key.pem \
+                -in /tmp/documenso-cert.pem \
+                -out /opt/documenso/cert.p12 \
+                -passout env:NEXT_PRIVATE_SIGNING_PASSPHRASE
+              chmod 600 /opt/documenso/cert.p12
+          env:
+            - name: NEXT_PRIVATE_SIGNING_PASSPHRASE
+              value: ${{ defaults.signing_passphrase }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-optvn-documenso
+              mountPath: /opt/documenso
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/documenso/documenso:v2.22.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PORT
+              value: '3000'
+            - name: NODE_ENV
+              value: production
+            - name: TZ
+              value: Asia/Shanghai
+            - name: NEXTAUTH_SECRET
+              value: ${{ defaults.nextauth_secret }}
+            - name: NEXT_PRIVATE_ENCRYPTION_KEY
+              value: ${{ defaults.encryption_key }}
+            - name: NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY
+              value: ${{ defaults.encryption_secondary_key }}
+            - name: NEXT_PUBLIC_WEBAPP_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: NEXT_PRIVATE_INTERNAL_WEBAPP_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: NEXT_PRIVATE_JOBS_PROVIDER
+              value: local
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DATABASE_URL
+              value: postgresql://$(PG_USERNAME):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/documenso
+            - name: NEXT_PRIVATE_DATABASE_URL
+              value: postgresql://$(PG_USERNAME):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/documenso
+            - name: NEXT_PRIVATE_DIRECT_DATABASE_URL
+              value: postgresql://$(PG_USERNAME):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/documenso
+            - name: NEXT_PUBLIC_UPLOAD_TRANSPORT
+              valueFrom:
+                configMapKeyRef:
+                  name: ${{ defaults.app_name }}-storage-mode
+                  key: NEXT_PUBLIC_UPLOAD_TRANSPORT
+            - name: NEXT_PUBLIC_DOCUMENT_SIZE_UPLOAD_LIMIT
+              value: '32'
+            - name: NEXT_PRIVATE_SIGNING_TRANSPORT
+              value: local
+            - name: NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH
+              value: /opt/documenso/cert.p12
+            - name: NEXT_PRIVATE_SIGNING_PASSPHRASE
+              value: ${{ defaults.signing_passphrase }}
+            - name: NEXT_PRIVATE_SMTP_TRANSPORT
+              value: smtp-auth
+            - name: NEXT_PRIVATE_SMTP_HOST
+              value: ${{ inputs.smtp_host }}
+            - name: NEXT_PRIVATE_SMTP_PORT
+              value: ${{ inputs.smtp_port }}
+            - name: NEXT_PRIVATE_SMTP_USERNAME
+              value: ${{ inputs.smtp_username }}
+            - name: NEXT_PRIVATE_SMTP_PASSWORD
+              value: ${{ inputs.smtp_password }}
+            - name: NEXT_PRIVATE_SMTP_SECURE
+              value: ${{ inputs.smtp_secure }}
+            - name: NEXT_PRIVATE_SMTP_UNSAFE_IGNORE_TLS
+              value: ${{ inputs.smtp_ignore_tls }}
+            - name: NEXT_PRIVATE_SMTP_FROM_NAME
+              value: ${{ inputs.smtp_from_name }}
+            - name: NEXT_PRIVATE_SMTP_FROM_ADDRESS
+              value: ${{ inputs.smtp_from_address }}
+            - name: NEXT_PUBLIC_USE_INTERNAL_URL_BROWSERLESS
+              value: 'false'
+            - name: DOCUMENSO_DISABLE_TELEMETRY
+              value: 'true'
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+                  optional: true
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+                  optional: true
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+                  optional: true
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+                  optional: true
+            - name: NEXT_PRIVATE_UPLOAD_ENDPOINT
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: NEXT_PRIVATE_UPLOAD_BUCKET
+              value: $(S3_BUCKET)
+            - name: NEXT_PRIVATE_UPLOAD_ACCESS_KEY_ID
+              value: $(S3_ACCESS_KEY_ID)
+            - name: NEXT_PRIVATE_UPLOAD_SECRET_ACCESS_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            - name: NEXT_PRIVATE_UPLOAD_REGION
+              value: us-east-1
+            - name: NEXT_PRIVATE_UPLOAD_FORCE_PATH_STYLE
+              value: 'true'
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 102Mi
+            limits:
+              cpu: 1
+              memory: 1024Mi
+          volumeMounts:
+            - name: vn-optvn-documenso
+              mountPath: /opt/documenso
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-optvn-documenso
+        annotations:
+          path: /opt/documenso
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/documenso/logo.png
+  name: Documenso
+  type: link
