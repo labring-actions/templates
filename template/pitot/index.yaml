@@ -1,0 +1,212 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: pitot
+spec:
+  title: Pitot
+  url: https://pitot.dev
+  gitRepo: https://github.com/labstack/pitot
+  author: Sealos
+  description: Self-hosted OpenTelemetry observability for traces, logs, and metrics, with Parquet storage, DuckDB queries, dashboards, alerts, and an MCP server.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/pitot/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/pitot/logo.svg
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/pitot/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - dev-ops
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: pitot-${{ random(8) }}
+    app_host:
+      type: string
+      value: pitot-${{ random(8) }}
+    auth_code_secret:
+      type: string
+      value: ${{ random(64) }}
+  i18n:
+    zh:
+      description: 自托管 OpenTelemetry 可观测性平台，统一接收 traces、logs 与 metrics，使用 Parquet 存储、DuckDB 查询，并提供看板、告警与 MCP 服务。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/pitot/README_zh.md
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: labstack/pitot:2026.12.1-alpha
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: 'Validated on Sealos with first-admin setup, OTLP/HTTP trace, log, and metric ingestion, dashboard queries, login-link recovery, and Pod replacement: idle RSS was 87-100Mi and CPU was 7-22m. The 2GiB memory limit leaves headroom for DuckDB scans, Parquet compaction, and retention work on a single-node telemetry store.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: labstack/pitot:2026.12.1-alpha
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PITOT_ADDR
+              value: :7520
+            - name: PITOT_DATA_DIR
+              value: /var/lib/pitot/data
+            - name: PITOT_PUBLIC_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: PITOT_AUTH_CODE_SECRET
+              value: ${{ defaults.auth_code_secret }}
+            - name: PITOT_TRUSTED_PROXY_CIDRS
+              value: 10.0.0.0/8
+            - name: PITOT_RETENTION_DAYS
+              value: '30'
+            - name: TZ
+              value: UTC
+          ports:
+            - name: http
+              containerPort: 7520
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 204Mi
+            limits:
+              cpu: 1
+              memory: 2048Mi
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-varvn-libvn-pitotvn-data
+              mountPath: /var/lib/pitot/data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-varvn-libvn-pitotvn-data
+        annotations:
+          path: /var/lib/pitot/data
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/pitot/logo.svg
+  name: Pitot
+  type: link
