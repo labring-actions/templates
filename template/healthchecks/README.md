@@ -54,6 +54,7 @@ The template includes the Healthchecks StatefulSet, a 1Gi persistent volume, a d
 - **Registration**: Closed with `REGISTRATION_OPEN=False`
 - **Debug mode**: Disabled with `DEBUG=False`
 - **Workers**: Two Gunicorn workers
+- **Control socket**: Disabled with `GUNICORN_CMD_ARGS=--no-control-socket`
 - **Timezone**: `Asia/Shanghai`
 - **Persistence**: `/data` on a 1Gi volume
 - **Health checks**: HTTP startup, readiness, and liveness probes against `/` with the public host header
@@ -62,10 +63,10 @@ The template includes the Healthchecks StatefulSet, a 1Gi persistent volume, a d
 
 | Component | CPU Request | CPU Limit | Memory Request | Memory Limit | Storage |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Healthchecks | 20m | 200m | 51Mi | 512Mi | 1Gi data |
-| Database preparation init | 20m | 200m | 51Mi | 512Mi | Shared volume |
+| Healthchecks | 50m | 500m | 51Mi | 512Mi | 1Gi data |
+| Database preparation init | 50m | 500m | 51Mi | 512Mi | Shared volume |
 
-The profile passed a cold start, administrator login, project creation, check creation, and a live ping with zero restarts. Memory settled near 270Mi with two Gunicorn workers after the dashboard loaded.
+The profile passed a cold start, administrator login, project creation, check creation, a live ping, and a Pod replacement with zero restarts. Memory settled near 260Mi with two Gunicorn workers after the dashboard loaded.
 
 ## Why Deploy Healthchecks on Sealos?
 
