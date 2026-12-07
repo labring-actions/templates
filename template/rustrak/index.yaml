@@ -2,12 +2,14 @@ apiVersion: app.sealos.io/v1
 kind: Template
 metadata:
   name: rustrak
+  annotations:
+    docker-to-sealos.database-mode: optional-managed
 spec:
   title: Rustrak
   url: https://rustrak.dev
   gitRepo: https://github.com/rustrak/rustrak
   author: Sealos
-  description: A self-hosted, Sentry-compatible error tracking platform for application errors, logs, releases, and performance events.
+  description: A self-hosted, Sentry-compatible error tracking platform for application errors, logs, releases, performance events, and AI agent traces.
   readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/rustrak/README.md
   icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/rustrak/logo.png
   screenshots:
@@ -28,30 +30,205 @@ spec:
       type: string
       value: ${{ base64(random(64)) }}
   inputs:
+    enable_postgresql:
+      description: Use a dedicated KubeBlocks PostgreSQL database instead of the bundled SQLite database. Capture workers stay at one replica for both backends.
+      type: boolean
+      default: 'false'
+      required: false
     admin_email:
-      description: Email address for the initial Rustrak administrator. It is used only when the database has no users.
+      description: Valid email address for the initial Rustrak owner. It is used only while the database has no users.
       type: string
       required: true
     admin_password:
-      description: Password for the initial Rustrak administrator. Use at least 8 characters.
+      description: Password for the initial Rustrak owner. It must be nonempty and may contain any character, including colons.
       type: string
       required: true
   i18n:
     zh:
-      description: 兼容 Sentry 协议的自托管错误追踪平台，集中查看应用错误、日志、发布和性能事件。
+      description: 兼容 Sentry 协议的自托管错误追踪平台，集中查看应用错误、日志、发布、性能事件和 AI 智能体追踪。
       readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/rustrak/README_zh.md
       inputs:
+        enable_postgresql:
+          description: 使用独立的 KubeBlocks PostgreSQL 数据库替代内置 SQLite 数据库。两种后端均保持单个采集工作副本。
         admin_email:
-          description: 初始 Rustrak 管理员的邮箱地址，仅在数据库尚无用户时生效。
+          description: 初始 Rustrak 所有者的有效邮箱地址，仅在数据库尚无用户时生效。
         admin_password:
-          description: 初始 Rustrak 管理员密码，至少 8 个字符。
+          description: 初始 Rustrak 所有者密码。密码不能为空，可以包含任意字符，包括冒号。
+---
+${{ if(inputs.enable_postgresql === 'true') }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  terminationPolicy: Delete
+  componentSpecs:
+    - name: postgresql
+      componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  activeDeadlineSeconds: 600
+  backoffLimit: 5
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pg-init
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PGPASSWORD
+              value: $(PG_PASSWORD)
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              for attempt in $(seq 1 90); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1
+              if [ "$(psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='rustrak'")" != '1' ]; then
+                createdb -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" rustrak
+              fi
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+${{ else() }}
+# SQLite keeps the database at /data/rustrak.db on the application volume.
+${{ endif() }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: ${{ defaults.app_name }}
   annotations:
-    originImageName: rustrak/rustrak-server:v0.36.1
+    ${{ if(inputs.enable_postgresql === 'true') }}
+    originImageName: rustrak/rustrak-server:v0.38.1-postgres
+    ${{ else() }}
+    originImageName: rustrak/rustrak-server:v0.38.1
+    ${{ endif() }}
     deploy.cloud.sealos.io/minReplicas: '1'
     deploy.cloud.sealos.io/maxReplicas: '1'
   labels:
@@ -60,6 +237,7 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 1
+  minReadySeconds: 10
   serviceName: ${{ defaults.app_name }}
   selector:
     matchLabels:
@@ -70,6 +248,7 @@ spec:
         app: ${{ defaults.app_name }}
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -78,9 +257,62 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
+      ${{ if(inputs.enable_postgresql === 'true') }}
+      initContainers:
+        - name: wait-for-postgres
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 70
+            runAsGroup: 70
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              for attempt in $(seq 1 120); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d rustrak >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              exit 1
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+      ${{ else() }}
+      # SQLite starts without an external database gate.
+      ${{ endif() }}
       containers:
         - name: ${{ defaults.app_name }}
-          image: rustrak/rustrak-server:v0.36.1
+          ${{ if(inputs.enable_postgresql === 'true') }}
+          image: rustrak/rustrak-server:v0.38.1-postgres
+          ${{ else() }}
+          image: rustrak/rustrak-server:v0.38.1
+          ${{ endif() }}
           imagePullPolicy: IfNotPresent
           env:
             - name: SESSION_SECRET_KEY
@@ -95,6 +327,34 @@ spec:
               value: 'off'
             - name: TZ
               value: Asia/Shanghai
+            ${{ if(inputs.enable_postgresql === 'true') }}
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DATABASE_URL
+              value: postgres://$(PG_USER):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/rustrak
+            - name: DATABASE_MAX_CONNECTIONS
+              value: '10'
+            ${{ else() }}
+            # SQLite uses the image default at /data/rustrak.db.
+            ${{ endif() }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -113,11 +373,11 @@ spec:
               memory: 128Mi
           startupProbe:
             httpGet:
-              path: /health/ready
+              path: /health
               port: http
             periodSeconds: 5
             timeoutSeconds: 5
-            failureThreshold: 36
+            failureThreshold: 60
           readinessProbe:
             httpGet:
               path: /health/ready
