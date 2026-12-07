@@ -1,0 +1,4339 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: sentry
+spec:
+  title: Sentry Self-Hosted
+  url: https://sentry.io/
+  gitRepo: https://github.com/getsentry/sentry
+  author: Sealos
+  description: Open-source error tracking and monitoring server with issue alerts, stack traces, source maps, releases, and team workflows.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/sentry/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/sentry/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/sentry/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - monitor
+    - dev-ops
+  defaults:
+    app_name:
+      type: string
+      value: sentry-${{ random(8) }}
+    app_host:
+      type: string
+      value: sentry-${{ random(8) }}
+    sentry_secret_key:
+      type: string
+      value: ${{ random(64) }}
+    clickhouse_password:
+      type: string
+      value: ${{ random(32) }}
+  inputs:
+    enable_s3_storage:
+      description: Store event payloads, uploaded files, and profiles in private Sealos object storage buckets
+      type: boolean
+      default: 'true'
+      required: false
+  i18n:
+    zh:
+      description: 开源自托管错误追踪与监控服务，支持问题告警、堆栈追踪、Source Map、版本发布和团队协作。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/sentry/README_zh.md
+      inputs:
+        enable_s3_storage:
+          description: 使用私有 Sealos 对象存储桶保存事件载荷、上传文件和性能剖析数据
+
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}-nodestore
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-nodestore
+spec:
+  policy: private
+---
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}-profiles
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-profiles
+spec:
+  policy: private
+---
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}-files
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-files
+spec:
+  policy: private
+---
+${{ else() }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-storage
+  annotations:
+    originImageName: chrislusf/seaweedfs:4.51_large_disk@sha256:f44a1d38dd2da974a16ccb26f9f9447152fd1c101ca03032e88819c6318d7bf6
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-storage
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-storage
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-storage
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-storage
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage
+    spec:
+      automountServiceAccountToken: false
+      containers:
+              - name: ${{ defaults.app_name }}-storage
+                image: chrislusf/seaweedfs:4.51_large_disk@sha256:f44a1d38dd2da974a16ccb26f9f9447152fd1c101ca03032e88819c6318d7bf6
+                imagePullPolicy: IfNotPresent
+                command:
+                - 'weed'
+                args:
+                - 'mini'
+                - '-dir=/data'
+                - '-filer.defaultReplicaPlacement=000'
+                - '-master.telemetry=false'
+                - '-metricsPort=9091'
+                - '-volume.dir.idx=/data/idx'
+                - '-volume.index=leveldbLarge'
+                - '-volume.preStopSeconds=8'
+                - '-volume.readMode=redirect'
+                - '-ip.bind=0.0.0.0'
+                - '-webdav=false'
+                env:
+                  - name: AWS_ACCESS_KEY_ID
+                    value: 'sentry'
+                  - name: AWS_SECRET_ACCESS_KEY
+                    value: 'sentry'
+                  - name: STORAGE_MODE
+                    value: 'local'
+                  - name: HTTP_PROXY
+                    value: ''
+                  - name: HTTPS_PROXY
+                    value: ''
+                ports:
+                - name: s3
+                  containerPort: 8333
+                  protocol: TCP
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 51Mi
+                  limits:
+                    cpu: 500m
+                    memory: 512Mi
+                startupProbe:
+                  httpGet:
+                    path: /healthz
+                    port: s3
+                    scheme: HTTP
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 60
+                readinessProbe:
+                  httpGet:
+                    path: /healthz
+                    port: s3
+                    scheme: HTTP
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 6
+                livenessProbe:
+                  httpGet:
+                    path: /healthz
+                    port: s3
+                    scheme: HTTP
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+                volumeMounts:
+                - name: vn-data
+                  mountPath: /data
+  volumeClaimTemplates:
+  - metadata:
+      name: vn-data
+      labels:
+        app: ${{ defaults.app_name }}-storage
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage
+      annotations:
+        path: /data
+        value: '1'
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      resources:
+        requests:
+          storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-storage
+  labels:
+    app: ${{ defaults.app_name }}-storage
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage
+spec:
+  ports:
+  - name: s3
+    port: 8333
+    targetPort: 8333
+    protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-storage
+---
+${{ endif() }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+- apiGroups:
+  - '*'
+  resources:
+  - '*'
+  verbs:
+  - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+- kind: ServiceAccount
+  name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  componentSpecs:
+    - componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      name: postgresql
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+  terminationPolicy: Delete
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+rules:
+- apiGroups:
+  - '*'
+  resources:
+  - '*'
+  verbs:
+  - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-redis
+subjects:
+- kind: ServiceAccount
+  name: ${{ defaults.app_name }}-redis
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    kb.io/database: redis-7.2.7
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    clusterdefinition.kubeblocks.io/name: redis
+    clusterversion.kubeblocks.io/name: redis-7.2.7
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: redis
+  clusterVersionRef: redis-7.2.7
+  topology: replication
+  terminationPolicy: Delete
+  componentSpecs:
+    - componentDef: redis-7
+      enabledLogs:
+        - running
+      name: redis
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      serviceVersion: 7.2.7
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+    - componentDef: redis-sentinel-7
+      name: redis-sentinel
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      serviceVersion: 7.2.7
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-kafka
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-kafka
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-kafka
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-kafka
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-kafka
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-kafka
+    app.kubernetes.io/managed-by: kbcli
+rules:
+- apiGroups:
+  - '*'
+  resources:
+  - '*'
+  verbs:
+  - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-kafka
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-kafka
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-kafka
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-kafka
+subjects:
+- kind: ServiceAccount
+  name: ${{ defaults.app_name }}-kafka
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-kafka
+  labels:
+    kb.io/database: kafka-3.3.2
+    sealos-db-provider-cr: ${{ defaults.app_name }}-kafka
+    clusterdefinition.kubeblocks.io/name: kafka
+    clusterversion.kubeblocks.io/name: kafka-3.3.2
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-kafka
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    topologyKeys:
+      - kubernetes.io/hostname
+  clusterDefinitionRef: kafka
+  clusterVersionRef: kafka-3.3.2
+  terminationPolicy: Delete
+  componentSpecs:
+    - componentDefRef: kafka-server
+      disableExporter: true
+      name: broker
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-kafka
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-clickhouse
+  labels:
+    app: ${{ defaults.app_name }}-clickhouse
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-clickhouse
+data:
+  vn-etcvn-clickhousevn-servervn-configvn-dvn-networkvn-xml: |-
+    <clickhouse>
+        <listen_host>0.0.0.0</listen_host>
+    </clickhouse>
+  vn-etcvn-clickhousevn-servervn-configvn-dvn-loggingvn-xml: |-
+    <clickhouse>
+      <logger>
+          <level>warning</level>
+          <console>true</console>
+      </logger>
+      <query_thread_log remove="remove"/>
+      <query_log remove="remove"/>
+      <text_log remove="remove"/>
+      <trace_log remove="remove"/>
+      <metric_log remove="remove"/>
+      <asynchronous_metric_log remove="remove"/>
+      <session_log remove="remove"/>
+      <part_log remove="remove"/>
+      <latency_log remove="remove"/>
+      <processors_profile_log remove="remove"/>
+    </clickhouse>
+  vn-etcvn-clickhousevn-servervn-usersvn-dvn-defaultvn-password: |-
+    <clickhouse>
+      <users>
+        <default>
+          <password>${{ defaults.clickhouse_password }}</password>
+        </default>
+      </users>
+    </clickhouse>
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-clickhouse
+  annotations:
+    originImageName: clickhouse/clickhouse-server:26.8.36.3
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-clickhouse
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-clickhouse
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-clickhouse
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-clickhouse
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-clickhouse
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-clickhouse
+    spec:
+      automountServiceAccountToken: false
+      containers:
+              - name: ${{ defaults.app_name }}-clickhouse
+                image: clickhouse/clickhouse-server:26.8.36.3
+                imagePullPolicy: IfNotPresent
+                env:
+                  - name: CLICKHOUSE_DB
+                    value: 'default'
+                  - name: CLICKHOUSE_USER
+                    value: 'default'
+                  - name: CLICKHOUSE_PASSWORD
+                    value: '${{ defaults.clickhouse_password }}'
+                  - name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT
+                    value: '1'
+                  - name: MAX_MEMORY_USAGE_RATIO
+                    value: '0.5'
+                ports:
+                - name: http
+                  containerPort: 8123
+                  protocol: TCP
+                - name: tcp
+                  containerPort: 9000
+                  protocol: TCP
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 102Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1024Mi
+                startupProbe:
+                  httpGet:
+                    path: /ping
+                    port: http
+                    scheme: HTTP
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 90
+                readinessProbe:
+                  httpGet:
+                    path: /ping
+                    port: http
+                    scheme: HTTP
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 6
+                livenessProbe:
+                  httpGet:
+                    path: /ping
+                    port: http
+                    scheme: HTTP
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+                volumeMounts:
+                - name: vn-varvn-libvn-clickhouse
+                  mountPath: /var/lib/clickhouse
+                - name: ${{ defaults.app_name }}-clickhouse-cm
+                  mountPath: /etc/clickhouse-server/config.d/network.xml
+                  subPath: vn-etcvn-clickhousevn-servervn-configvn-dvn-networkvn-xml
+                - name: ${{ defaults.app_name }}-clickhouse-cm
+                  mountPath: /etc/clickhouse-server/config.d/logging.xml
+                  subPath: vn-etcvn-clickhousevn-servervn-configvn-dvn-loggingvn-xml
+                - name: ${{ defaults.app_name }}-clickhouse-cm
+                  mountPath: /etc/clickhouse-server/users.d/default-password.xml
+                  subPath: vn-etcvn-clickhousevn-servervn-usersvn-dvn-defaultvn-password
+      volumes:
+      - name: ${{ defaults.app_name }}-clickhouse-cm
+        configMap:
+          name: ${{ defaults.app_name }}-clickhouse
+  volumeClaimTemplates:
+  - metadata:
+      name: vn-varvn-libvn-clickhouse
+      labels:
+        app: ${{ defaults.app_name }}-clickhouse
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-clickhouse
+      annotations:
+        path: /var/lib/clickhouse
+        value: '1'
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      resources:
+        requests:
+          storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-clickhouse
+  labels:
+    app: ${{ defaults.app_name }}-clickhouse
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-clickhouse
+spec:
+  ports:
+  - name: http
+    port: 8123
+    targetPort: 8123
+    protocol: TCP
+  - name: tcp
+    port: 9000
+    targetPort: 9000
+    protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-clickhouse
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-memcached
+  annotations:
+    originImageName: memcached:1.6.45-alpine
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-memcached
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-memcached
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-memcached
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-memcached
+    spec:
+      automountServiceAccountToken: false
+      containers:
+              - name: ${{ defaults.app_name }}-memcached
+                image: memcached:1.6.45-alpine
+                imagePullPolicy: IfNotPresent
+                args:
+                - '-m'
+                - '64'
+                - '-I'
+                - '1m'
+                ports:
+                - name: memcached
+                  containerPort: 11211
+                  protocol: TCP
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+                startupProbe:
+                  tcpSocket:
+                    port: 11211
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 60
+                readinessProbe:
+                  tcpSocket:
+                    port: 11211
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 6
+                livenessProbe:
+                  tcpSocket:
+                    port: 11211
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-memcached
+  labels:
+    app: ${{ defaults.app_name }}-memcached
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-memcached
+spec:
+  ports:
+  - name: memcached
+    port: 11211
+    targetPort: 11211
+    protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-memcached
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-taskbroker
+  labels:
+    app: ${{ defaults.app_name }}-taskbroker
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-taskbroker
+data:
+  vn-etcvn-taskbrokervn-configvn-yml: |-
+    kafka_session_timeout_ms: 60000
+    kafka_deadletter_topic: taskworker-dlq
+    kafka_retry_topic: taskworker
+    kafka_topics:
+      taskworker:
+        cluster: default
+        consumer_group: taskworker
+      taskworker-dlq:
+        cluster: default
+        consumer_group: taskworker
+        produce_only: true
+      events-subscription-results:
+        cluster: default
+        consumer_group: query-subscription-consumer
+        raw:
+          namespace: snuba.subscriptions.events.raw
+          application: sentry
+          taskname: sentry.snuba.query_subscriptions.run.process_events_subscription_from_kafka
+          processing_deadline_duration: 60
+      transactions-subscription-results:
+        cluster: default
+        consumer_group: query-subscription-consumer
+        raw:
+          namespace: snuba.subscriptions.transactions.raw
+          application: sentry
+          taskname: sentry.snuba.query_subscriptions.run.process_transactions_subscription_from_kafka
+          processing_deadline_duration: 60
+      subscription-results-eap-items:
+        cluster: default
+        consumer_group: subscription-results-eap-items
+        raw:
+          namespace: snuba.subscriptions.eap.raw
+          application: sentry
+          taskname: sentry.snuba.query_subscriptions.run.process_eap_subscription_from_kafka
+          processing_deadline_duration: 60
+      profiles:
+        cluster: default
+        consumer_group: ingest-profiles-consumers-0
+        raw:
+          namespace: ingest.profiling.passthrough
+          application: sentry
+          taskname: sentry.profiles.task.process_profile_from_kafka
+          processing_deadline_duration: 60
+      ingest-replay-recordings:
+        cluster: default
+        consumer_group: ingest-replay-recordings
+        raw:
+          namespace: replays.raw
+          application: sentry
+          taskname: sentry.replays.tasks.process_replay_recording
+          processing_deadline_duration: 90
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-taskbroker
+  annotations:
+    originImageName: ghcr.io/getsentry/taskbroker:26.11.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-taskbroker
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-taskbroker
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-taskbroker
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-taskbroker
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-taskbroker
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-taskbroker
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-taskbroker
+                image: ghcr.io/getsentry/taskbroker:26.11.0
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/opt/taskbroker'
+                args:
+                - '-c'
+                - '/etc/taskbroker/config.yml'
+                env:
+                  - name: TASKBROKER_KAFKA_CLUSTERS__DEFAULT__ADDRESS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: TASKBROKER_DB_PATH
+                    value: '/opt/sqlite/taskbroker-activations.sqlite'
+                  - name: TASKBROKER_STATSD_ADDR
+                    value: '127.0.0.1:8125'
+                ports:
+                - name: grpc
+                  containerPort: 50051
+                  protocol: TCP
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 25Mi
+                  limits:
+                    cpu: 500m
+                    memory: 256Mi
+                startupProbe:
+                  tcpSocket:
+                    port: 50051
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 60
+                readinessProbe:
+                  tcpSocket:
+                    port: 50051
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 6
+                livenessProbe:
+                  tcpSocket:
+                    port: 50051
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+                volumeMounts:
+                - name: vn-optvn-sqlite
+                  mountPath: /opt/sqlite
+                - name: ${{ defaults.app_name }}-taskbroker-cm
+                  mountPath: /etc/taskbroker/config.yml
+                  subPath: vn-etcvn-taskbrokervn-configvn-yml
+      volumes:
+      - name: ${{ defaults.app_name }}-taskbroker-cm
+        configMap:
+          name: ${{ defaults.app_name }}-taskbroker
+  volumeClaimTemplates:
+  - metadata:
+      name: vn-optvn-sqlite
+      labels:
+        app: ${{ defaults.app_name }}-taskbroker
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-taskbroker
+      annotations:
+        path: /opt/sqlite
+        value: '1'
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      resources:
+        requests:
+          storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-taskbroker
+  labels:
+    app: ${{ defaults.app_name }}-taskbroker
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-taskbroker
+spec:
+  ports:
+  - name: grpc
+    port: 50051
+    targetPort: 50051
+    protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-taskbroker
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-symbolicator
+  labels:
+    app: ${{ defaults.app_name }}-symbolicator
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-symbolicator
+data:
+  vn-etcvn-symbolicatorvn-configvn-yml: |-
+    cache_dir: "/data"
+    bind: "0.0.0.0:3021"
+    logging:
+      level: "warn"
+    sentry_dsn: null
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-symbolicator
+  annotations:
+    originImageName: ghcr.io/getsentry/symbolicator:26.11.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-symbolicator
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-symbolicator
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-symbolicator
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-symbolicator
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-symbolicator
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-symbolicator
+    spec:
+      automountServiceAccountToken: false
+      containers:
+              - name: ${{ defaults.app_name }}-symbolicator
+                image: ghcr.io/getsentry/symbolicator:26.11.0
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'run'
+                - '-c'
+                - '/etc/symbolicator/config.yml'
+                env:
+                  - name: SYMBOLICATOR_STATSD_ADDR
+                    value: '127.0.0.1:8125'
+                ports:
+                - name: http
+                  containerPort: 3021
+                  protocol: TCP
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 51Mi
+                  limits:
+                    cpu: 500m
+                    memory: 512Mi
+                startupProbe:
+                  exec:
+                    command:
+                    - /bin/symbolicator
+                    - healthcheck
+                    - -c
+                    - /etc/symbolicator/config.yml
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 60
+                readinessProbe:
+                  exec:
+                    command:
+                    - /bin/symbolicator
+                    - healthcheck
+                    - -c
+                    - /etc/symbolicator/config.yml
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 6
+                livenessProbe:
+                  exec:
+                    command:
+                    - /bin/symbolicator
+                    - healthcheck
+                    - -c
+                    - /etc/symbolicator/config.yml
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+                volumeMounts:
+                - name: vn-data
+                  mountPath: /data
+                - name: ${{ defaults.app_name }}-symbolicator-cm
+                  mountPath: /etc/symbolicator/config.yml
+                  subPath: vn-etcvn-symbolicatorvn-configvn-yml
+              - name: cleanup
+                image: ghcr.io/getsentry/symbolicator:26.11.0
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'cleanup'
+                - '-c'
+                - '/etc/symbolicator/config.yml'
+                - '--repeat'
+                - '1h'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 25Mi
+                  limits:
+                    cpu: 200m
+                    memory: 256Mi
+                volumeMounts:
+                - name: vn-data
+                  mountPath: /data
+                - name: ${{ defaults.app_name }}-symbolicator-cm
+                  mountPath: /etc/symbolicator/config.yml
+                  subPath: vn-etcvn-symbolicatorvn-configvn-yml
+      securityContext:
+        fsGroup: 65532
+      volumes:
+      - name: ${{ defaults.app_name }}-symbolicator-cm
+        configMap:
+          name: ${{ defaults.app_name }}-symbolicator
+  volumeClaimTemplates:
+  - metadata:
+      name: vn-data
+      labels:
+        app: ${{ defaults.app_name }}-symbolicator
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-symbolicator
+      annotations:
+        path: /data
+        value: '1'
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      resources:
+        requests:
+          storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-symbolicator
+  labels:
+    app: ${{ defaults.app_name }}-symbolicator
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-symbolicator
+spec:
+  ports:
+  - name: http
+    port: 3021
+    targetPort: 3021
+    protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-symbolicator
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-snuba-api
+  annotations:
+    originImageName: ghcr.io/getsentry/snuba:26.11.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-snuba-api
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-snuba-api
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-snuba-api
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-snuba-api
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-snuba-api
+                image: ghcr.io/getsentry/snuba:26.11.0
+                imagePullPolicy: IfNotPresent
+                env:
+                  - name: SNUBA_SETTINGS
+                    value: 'self_hosted'
+                  - name: CLICKHOUSE_HOST
+                    value: '${{ defaults.app_name }}-clickhouse'
+                  - name: CLICKHOUSE_PORT
+                    value: '9000'
+                  - name: CLICKHOUSE_HTTP_PORT
+                    value: '8123'
+                  - name: CLICKHOUSE_USER
+                    value: 'default'
+                  - name: CLICKHOUSE_PASSWORD
+                    value: '${{ defaults.clickhouse_password }}'
+                  - name: CLICKHOUSE_DATABASE
+                    value: 'default'
+                  - name: CLICKHOUSE_SINGLE_NODE_CLUSTER
+                    value: '1'
+                  - name: DEFAULT_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: REDIS_PORT
+                    value: '6379'
+                  - name: REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                ports:
+                - name: http
+                  containerPort: 1218
+                  protocol: TCP
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 102Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1024Mi
+                startupProbe:
+                  httpGet:
+                    path: /health
+                    port: http
+                    scheme: HTTP
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 60
+                readinessProbe:
+                  httpGet:
+                    path: /health
+                    port: http
+                    scheme: HTTP
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 6
+                livenessProbe:
+                  httpGet:
+                    path: /health
+                    port: http
+                    scheme: HTTP
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-snuba-api
+  labels:
+    app: ${{ defaults.app_name }}-snuba-api
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-snuba-api
+spec:
+  ports:
+  - name: http
+    port: 1218
+    targetPort: 1218
+    protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-snuba-api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-snuba-errors-consumer
+  annotations:
+    originImageName: ghcr.io/getsentry/snuba:26.11.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-snuba-errors-consumer
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-snuba-errors-consumer
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-snuba-errors-consumer
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-snuba-errors-consumer
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-snuba-errors-consumer
+                image: ghcr.io/getsentry/snuba:26.11.0
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'rust-consumer'
+                - '--storage'
+                - 'errors'
+                - '--consumer-group'
+                - 'snuba-consumers'
+                - '--auto-offset-reset=latest'
+                - '--max-batch-time-ms'
+                - '750'
+                - '--no-strict-offset-reset'
+                - '--health-check-file'
+                - '/tmp/health.txt'
+                - '--max-poll-interval-ms'
+                - '300000'
+                env:
+                  - name: SNUBA_SETTINGS
+                    value: 'self_hosted'
+                  - name: CLICKHOUSE_HOST
+                    value: '${{ defaults.app_name }}-clickhouse'
+                  - name: CLICKHOUSE_PORT
+                    value: '9000'
+                  - name: CLICKHOUSE_HTTP_PORT
+                    value: '8123'
+                  - name: CLICKHOUSE_USER
+                    value: 'default'
+                  - name: CLICKHOUSE_PASSWORD
+                    value: '${{ defaults.clickhouse_password }}'
+                  - name: CLICKHOUSE_DATABASE
+                    value: 'default'
+                  - name: CLICKHOUSE_SINGLE_NODE_CLUSTER
+                    value: '1'
+                  - name: DEFAULT_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: REDIS_PORT
+                    value: '6379'
+                  - name: REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 102Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1024Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-snuba-outcomes-consumer
+  annotations:
+    originImageName: ghcr.io/getsentry/snuba:26.11.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-snuba-outcomes-consumer
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-snuba-outcomes-consumer
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-snuba-outcomes-consumer
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-snuba-outcomes-consumer
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-snuba-outcomes-consumer
+                image: ghcr.io/getsentry/snuba:26.11.0
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'rust-consumer'
+                - '--storage'
+                - 'outcomes_raw'
+                - '--consumer-group'
+                - 'snuba-consumers'
+                - '--auto-offset-reset=earliest'
+                - '--max-batch-time-ms'
+                - '750'
+                - '--no-strict-offset-reset'
+                - '--health-check-file'
+                - '/tmp/health.txt'
+                - '--max-poll-interval-ms'
+                - '300000'
+                env:
+                  - name: SNUBA_SETTINGS
+                    value: 'self_hosted'
+                  - name: CLICKHOUSE_HOST
+                    value: '${{ defaults.app_name }}-clickhouse'
+                  - name: CLICKHOUSE_PORT
+                    value: '9000'
+                  - name: CLICKHOUSE_HTTP_PORT
+                    value: '8123'
+                  - name: CLICKHOUSE_USER
+                    value: 'default'
+                  - name: CLICKHOUSE_PASSWORD
+                    value: '${{ defaults.clickhouse_password }}'
+                  - name: CLICKHOUSE_DATABASE
+                    value: 'default'
+                  - name: CLICKHOUSE_SINGLE_NODE_CLUSTER
+                    value: '1'
+                  - name: DEFAULT_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: REDIS_PORT
+                    value: '6379'
+                  - name: REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 102Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1024Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-snuba-outcomes-billing-consumer
+  annotations:
+    originImageName: ghcr.io/getsentry/snuba:26.11.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-snuba-outcomes-billing-consumer
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-snuba-outcomes-billing-consumer
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-snuba-outcomes-billing-consumer
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-snuba-outcomes-billing-consumer
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-snuba-outcomes-billing-consumer
+                image: ghcr.io/getsentry/snuba:26.11.0
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'rust-consumer'
+                - '--storage'
+                - 'outcomes_raw'
+                - '--consumer-group'
+                - 'snuba-consumers'
+                - '--auto-offset-reset=earliest'
+                - '--max-batch-time-ms'
+                - '750'
+                - '--no-strict-offset-reset'
+                - '--raw-events-topic'
+                - 'outcomes-billing'
+                - '--health-check-file'
+                - '/tmp/health.txt'
+                - '--max-poll-interval-ms'
+                - '300000'
+                env:
+                  - name: SNUBA_SETTINGS
+                    value: 'self_hosted'
+                  - name: CLICKHOUSE_HOST
+                    value: '${{ defaults.app_name }}-clickhouse'
+                  - name: CLICKHOUSE_PORT
+                    value: '9000'
+                  - name: CLICKHOUSE_HTTP_PORT
+                    value: '8123'
+                  - name: CLICKHOUSE_USER
+                    value: 'default'
+                  - name: CLICKHOUSE_PASSWORD
+                    value: '${{ defaults.clickhouse_password }}'
+                  - name: CLICKHOUSE_DATABASE
+                    value: 'default'
+                  - name: CLICKHOUSE_SINGLE_NODE_CLUSTER
+                    value: '1'
+                  - name: DEFAULT_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: REDIS_PORT
+                    value: '6379'
+                  - name: REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 102Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1024Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-snuba-group-attributes-consumer
+  annotations:
+    originImageName: ghcr.io/getsentry/snuba:26.11.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-snuba-group-attributes-consumer
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-snuba-group-attributes-consumer
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-snuba-group-attributes-consumer
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-snuba-group-attributes-consumer
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-snuba-group-attributes-consumer
+                image: ghcr.io/getsentry/snuba:26.11.0
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'rust-consumer'
+                - '--storage'
+                - 'group_attributes'
+                - '--consumer-group'
+                - 'snuba-group-attributes-consumers'
+                - '--auto-offset-reset=latest'
+                - '--max-batch-time-ms'
+                - '750'
+                - '--no-strict-offset-reset'
+                - '--health-check-file'
+                - '/tmp/health.txt'
+                - '--max-poll-interval-ms'
+                - '300000'
+                env:
+                  - name: SNUBA_SETTINGS
+                    value: 'self_hosted'
+                  - name: CLICKHOUSE_HOST
+                    value: '${{ defaults.app_name }}-clickhouse'
+                  - name: CLICKHOUSE_PORT
+                    value: '9000'
+                  - name: CLICKHOUSE_HTTP_PORT
+                    value: '8123'
+                  - name: CLICKHOUSE_USER
+                    value: 'default'
+                  - name: CLICKHOUSE_PASSWORD
+                    value: '${{ defaults.clickhouse_password }}'
+                  - name: CLICKHOUSE_DATABASE
+                    value: 'default'
+                  - name: CLICKHOUSE_SINGLE_NODE_CLUSTER
+                    value: '1'
+                  - name: DEFAULT_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: REDIS_PORT
+                    value: '6379'
+                  - name: REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 102Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1024Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-snuba-replacer
+  annotations:
+    originImageName: ghcr.io/getsentry/snuba:26.11.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-snuba-replacer
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-snuba-replacer
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-snuba-replacer
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-snuba-replacer
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-snuba-replacer
+                image: ghcr.io/getsentry/snuba:26.11.0
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'replacer'
+                - '--storage'
+                - 'errors'
+                - '--auto-offset-reset=latest'
+                - '--no-strict-offset-reset'
+                - '--health-check-file'
+                - '/tmp/health.txt'
+                - '--max-poll-interval-ms'
+                - '300000'
+                env:
+                  - name: SNUBA_SETTINGS
+                    value: 'self_hosted'
+                  - name: CLICKHOUSE_HOST
+                    value: '${{ defaults.app_name }}-clickhouse'
+                  - name: CLICKHOUSE_PORT
+                    value: '9000'
+                  - name: CLICKHOUSE_HTTP_PORT
+                    value: '8123'
+                  - name: CLICKHOUSE_USER
+                    value: 'default'
+                  - name: CLICKHOUSE_PASSWORD
+                    value: '${{ defaults.clickhouse_password }}'
+                  - name: CLICKHOUSE_DATABASE
+                    value: 'default'
+                  - name: CLICKHOUSE_SINGLE_NODE_CLUSTER
+                    value: '1'
+                  - name: DEFAULT_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: REDIS_PORT
+                    value: '6379'
+                  - name: REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 102Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1024Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-snuba-subscription-consumer-events
+  annotations:
+    originImageName: ghcr.io/getsentry/snuba:26.11.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-snuba-subscription-consumer-events
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-snuba-subscription-consumer-events
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-snuba-subscription-consumer-events
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-snuba-subscription-consumer-events
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-snuba-subscription-consumer-events
+                image: ghcr.io/getsentry/snuba:26.11.0
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'subscriptions-scheduler-executor'
+                - '--dataset'
+                - 'events'
+                - '--entity'
+                - 'events'
+                - '--auto-offset-reset=latest'
+                - '--no-strict-offset-reset'
+                - '--consumer-group=snuba-events-subscriptions-consumers'
+                - '--followed-consumer-group=snuba-consumers'
+                - '--schedule-ttl=60'
+                - '--stale-threshold-seconds=900'
+                - '--health-check-file'
+                - '/tmp/health.txt'
+                env:
+                  - name: SNUBA_SETTINGS
+                    value: 'self_hosted'
+                  - name: CLICKHOUSE_HOST
+                    value: '${{ defaults.app_name }}-clickhouse'
+                  - name: CLICKHOUSE_PORT
+                    value: '9000'
+                  - name: CLICKHOUSE_HTTP_PORT
+                    value: '8123'
+                  - name: CLICKHOUSE_USER
+                    value: 'default'
+                  - name: CLICKHOUSE_PASSWORD
+                    value: '${{ defaults.clickhouse_password }}'
+                  - name: CLICKHOUSE_DATABASE
+                    value: 'default'
+                  - name: CLICKHOUSE_SINGLE_NODE_CLUSTER
+                    value: '1'
+                  - name: DEFAULT_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: REDIS_PORT
+                    value: '6379'
+                  - name: REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 102Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1024Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-snuba-subscription-consumer-eap-items
+  annotations:
+    originImageName: ghcr.io/getsentry/snuba:26.11.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-snuba-subscription-consumer-eap-items
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-snuba-subscription-consumer-eap-items
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-snuba-subscription-consumer-eap-items
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-snuba-subscription-consumer-eap-items
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-snuba-subscription-consumer-eap-items
+                image: ghcr.io/getsentry/snuba:26.11.0
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'subscriptions-scheduler-executor'
+                - '--dataset'
+                - 'events_analytics_platform'
+                - '--entity'
+                - 'eap_items'
+                - '--auto-offset-reset=latest'
+                - '--no-strict-offset-reset'
+                - '--consumer-group=snuba-eap-items-subscriptions-consumers'
+                - '--followed-consumer-group=eap_items_group'
+                - '--schedule-ttl=60'
+                - '--stale-threshold-seconds=900'
+                - '--health-check-file'
+                - '/tmp/health.txt'
+                env:
+                  - name: SNUBA_SETTINGS
+                    value: 'self_hosted'
+                  - name: CLICKHOUSE_HOST
+                    value: '${{ defaults.app_name }}-clickhouse'
+                  - name: CLICKHOUSE_PORT
+                    value: '9000'
+                  - name: CLICKHOUSE_HTTP_PORT
+                    value: '8123'
+                  - name: CLICKHOUSE_USER
+                    value: 'default'
+                  - name: CLICKHOUSE_PASSWORD
+                    value: '${{ defaults.clickhouse_password }}'
+                  - name: CLICKHOUSE_DATABASE
+                    value: 'default'
+                  - name: CLICKHOUSE_SINGLE_NODE_CLUSTER
+                    value: '1'
+                  - name: DEFAULT_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: REDIS_PORT
+                    value: '6379'
+                  - name: REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 102Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1024Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-bootstrap
+  labels:
+    app: ${{ defaults.app_name }}-bootstrap
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-bootstrap
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-bootstrap
+    spec:
+      restartPolicy: OnFailure
+      initContainers:
+              - name: wait-db
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+              - name: wait-kafka
+                image: busybox:1.36.1
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'until nc -z ${{ defaults.app_name }}-kafka-broker 9092; do sleep 2; done'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+              - name: wait-clickhouse
+                image: busybox:1.36.1
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'until wget -qO- http://${{ defaults.app_name }}-clickhouse:8123/ping >/dev/null 2>&1; do sleep 2; done'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+              - name: wait-redis
+                image: valkey/valkey:8.1.12-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'until valkey-cli -h "$REDIS_HOST" -p "$REDIS_PORT" -a "$REDIS_PASSWORD" ping 2>/dev/null | grep -q PONG; do sleep 2; done'
+                env:
+                  - name: REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: REDIS_PORT
+                    value: '6379'
+                  - name: REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+              - name: prepare-object-storage
+                image: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - |-
+                  set -eu
+                  python3 - <<'PY'
+                  import os
+                  import time
+
+                  import boto3
+                  from botocore.config import Config
+                  from botocore.exceptions import BotoCoreError, ClientError
+
+                  managed = os.environ.get("SENTRY_ENABLE_S3_STORAGE", "").lower() == "true"
+                  if managed:
+                      access_key = os.environ.get("S3_ACCESS_KEY_ID", "")
+                      secret_key = os.environ.get("S3_SECRET_ACCESS_KEY", "")
+                      external = os.environ.get("BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT", "")
+                      buckets = [
+                          os.environ.get("SENTRY_NODESTORE_BUCKET", ""),
+                          os.environ.get("SENTRY_PROFILES_BUCKET", ""),
+                          os.environ.get("SENTRY_FILES_BUCKET", ""),
+                      ]
+                      if not all([access_key, secret_key, external, *buckets]):
+                          raise RuntimeError("managed object storage credentials are not ready")
+                      endpoint = "https://" + external
+                  else:
+                      access_key = "sentry"
+                      secret_key = "sentry"
+                      endpoint = os.environ["SENTRY_LOCAL_STORAGE_ENDPOINT"]
+                      buckets = ["nodestore", "profiles", "files"]
+
+                  client = boto3.client(
+                      "s3",
+                      endpoint_url=endpoint,
+                      aws_access_key_id=access_key,
+                      aws_secret_access_key=secret_key,
+                      region_name="us-east-1",
+                      config=Config(
+                          s3={"addressing_style": "path"},
+                          retries={"max_attempts": 1},
+                          connect_timeout=5,
+                          read_timeout=10,
+                      ),
+                  )
+
+                  if not managed:
+                      for bucket in buckets:
+                          while True:
+                              try:
+                                  client.create_bucket(Bucket=bucket)
+                                  print(f"created bucket {bucket}", flush=True)
+                                  break
+                              except ClientError as exc:
+                                  code = exc.response.get("Error", {}).get("Code", "")
+                                  if code in {"BucketAlreadyOwnedByYou", "BucketAlreadyExists"}:
+                                      print(f"bucket {bucket} already exists", flush=True)
+                                      break
+                              except BotoCoreError:
+                                  pass
+                              time.sleep(3)
+
+                  for bucket in buckets:
+                      while True:
+                          try:
+                              client.head_bucket(Bucket=bucket)
+                              print(f"bucket {bucket} ready", flush=True)
+                              break
+                          except (BotoCoreError, ClientError):
+                              time.sleep(3)
+                  PY
+                env:
+                  - name: SENTRY_ENABLE_S3_STORAGE
+                    value: '${{ inputs.enable_s3_storage }}'
+                  - name: SENTRY_LOCAL_STORAGE_ENDPOINT
+                    value: 'http://${{ defaults.app_name }}-storage:8333'
+                  - name: S3_ACCESS_KEY_ID
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: accessKey
+                        optional: true
+                  - name: S3_SECRET_ACCESS_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: secretKey
+                        optional: true
+                  - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: external
+                        optional: true
+                  - name: SENTRY_NODESTORE_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-nodestore
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_PROFILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-profiles
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_FILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-files
+                        key: bucket
+                        optional: true
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 25Mi
+                  limits:
+                    cpu: 500m
+                    memory: 256Mi
+              - name: snuba-bootstrap
+                image: ghcr.io/getsentry/snuba:26.11.0
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'bootstrap'
+                - '--force'
+                env:
+                  - name: SNUBA_SETTINGS
+                    value: 'self_hosted'
+                  - name: CLICKHOUSE_HOST
+                    value: '${{ defaults.app_name }}-clickhouse'
+                  - name: CLICKHOUSE_PORT
+                    value: '9000'
+                  - name: CLICKHOUSE_HTTP_PORT
+                    value: '8123'
+                  - name: CLICKHOUSE_USER
+                    value: 'default'
+                  - name: CLICKHOUSE_PASSWORD
+                    value: '${{ defaults.clickhouse_password }}'
+                  - name: CLICKHOUSE_DATABASE
+                    value: 'default'
+                  - name: CLICKHOUSE_SINGLE_NODE_CLUSTER
+                    value: '1'
+                  - name: DEFAULT_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: REDIS_PORT
+                    value: '6379'
+                  - name: REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                resources:
+                  requests:
+                    cpu: 100m
+                    memory: 102Mi
+                  limits:
+                    cpu: 1
+                    memory: 1024Mi
+              - name: sentry-upgrade
+                image: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'upgrade'
+                - '--noinput'
+                - '--create-kafka-topics'
+                env:
+                  - name: SENTRY_PUBLIC_URL
+                    value: 'https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}'
+                  - name: SENTRY_SYSTEM_SECRET_KEY
+                    value: '${{ defaults.sentry_secret_key }}'
+                  - name: SENTRY_PG_HOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: SENTRY_PG_PORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: SENTRY_PG_USER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: SENTRY_PG_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                  - name: SENTRY_REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: SENTRY_REDIS_PORT
+                    value: '6379'
+                  - name: SENTRY_REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_KAFKA_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: SNUBA
+                    value: 'http://${{ defaults.app_name }}-snuba-api:1218'
+                  - name: SENTRY_INTERNAL_STORAGE_URL
+                    value: 'http://${{ defaults.app_name }}-storage:8333'
+                  - name: SENTRY_SYMBOLICATOR_URL
+                    value: 'http://${{ defaults.app_name }}-symbolicator:3021'
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                  - name: SENTRY_TASKWORKER_CONCURRENCY
+                    value: '2'
+                  ${{ if(inputs.enable_s3_storage === 'true') }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 's3'
+                  - name: S3_ACCESS_KEY_ID
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: accessKey
+                        optional: true
+                  - name: S3_SECRET_ACCESS_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: secretKey
+                        optional: true
+                  - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: external
+                        optional: true
+                  - name: SENTRY_NODESTORE_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-nodestore
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_PROFILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-profiles
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_FILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-files
+                        key: bucket
+                        optional: true
+                  ${{ else() }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 'local'
+                  - name: S3_ACCESS_KEY_ID
+                    value: ''
+                  ${{ endif() }}
+                resources:
+                  requests:
+                    cpu: 100m
+                    memory: 102Mi
+                  limits:
+                    cpu: 1
+                    memory: 1024Mi
+      containers:
+              - name: marker
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -c "CREATE TABLE IF NOT EXISTS sentry_bootstrap_complete (id integer PRIMARY KEY, completed_at timestamptz NOT NULL DEFAULT now()); INSERT INTO sentry_bootstrap_complete (id) VALUES (1) ON CONFLICT (id) DO NOTHING;"'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-relay
+  labels:
+    app: ${{ defaults.app_name }}-relay
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-relay
+data:
+  vn-workvn-dotvn-relayvn-configvn-yml: |-
+    relay:
+      upstream: "http://${{ defaults.app_name }}-web:9000/"
+      host: 0.0.0.0
+      port: 3000
+    logging:
+      level: WARN
+    processing:
+      enabled: true
+      kafka_config:
+        - {name: "bootstrap.servers", value: "${{ defaults.app_name }}-kafka-broker:9092"}
+        - {name: "message.max.bytes", value: 50000000}
+      redis: "redis://:__SENTRY_REDIS_PASSWORD__@${{ defaults.app_name }}-redis-redis-redis:6379/0"
+    http:
+      dns_cache: false
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-relay
+  annotations:
+    originImageName: ghcr.io/getsentry/relay:26.11.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-relay
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-relay
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-relay
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-relay
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-relay
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-relay
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: relay-config
+                image: busybox:1.36.1
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - |-
+                  set -eu
+                  escaped=$(printf '%s' "$SENTRY_REDIS_PASSWORD" | sed 's/[&|\\]/\\&/g')
+                  sed "s|__SENTRY_REDIS_PASSWORD__|${escaped}|g" /config/config.yml > /work/.relay/config.yml
+                  chmod 600 /work/.relay/config.yml
+                env:
+                  - name: SENTRY_REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+                volumeMounts:
+                - name: ${{ defaults.app_name }}-relay-cm
+                  mountPath: /config/config.yml
+                  subPath: vn-workvn-dotvn-relayvn-configvn-yml
+                  readOnly: true
+                - name: vn-workvn-relay
+                  mountPath: /work/.relay
+                securityContext:
+                  runAsUser: 65532
+                  runAsGroup: 65532
+              - name: relay-credentials
+                image: ghcr.io/getsentry/relay:26.11.0
+                imagePullPolicy: IfNotPresent
+                args:
+                - '-c'
+                - '/work/.relay'
+                - 'credentials'
+                - 'generate'
+                - '--overwrite'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+                volumeMounts:
+                - name: vn-workvn-relay
+                  mountPath: /work/.relay
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+              - name: wait-web
+                image: busybox:1.36.1
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'until nc -z ${{ defaults.app_name }}-web 9000; do sleep 2; done'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-relay
+                image: ghcr.io/getsentry/relay:26.11.0
+                imagePullPolicy: IfNotPresent
+                args:
+                - '-c'
+                - '/work/.relay'
+                - 'run'
+                env:
+                  - name: SENTRY_PUBLIC_URL
+                    value: 'https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}'
+                  - name: SENTRY_SYSTEM_SECRET_KEY
+                    value: '${{ defaults.sentry_secret_key }}'
+                  - name: SENTRY_PG_HOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: SENTRY_PG_PORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: SENTRY_PG_USER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: SENTRY_PG_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                  - name: SENTRY_REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: SENTRY_REDIS_PORT
+                    value: '6379'
+                  - name: SENTRY_REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_KAFKA_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: SNUBA
+                    value: 'http://${{ defaults.app_name }}-snuba-api:1218'
+                  - name: SENTRY_INTERNAL_STORAGE_URL
+                    value: 'http://${{ defaults.app_name }}-storage:8333'
+                  - name: SENTRY_SYMBOLICATOR_URL
+                    value: 'http://${{ defaults.app_name }}-symbolicator:3021'
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                  - name: SENTRY_TASKWORKER_CONCURRENCY
+                    value: '2'
+                  ${{ if(inputs.enable_s3_storage === 'true') }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 's3'
+                  - name: S3_ACCESS_KEY_ID
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: accessKey
+                        optional: true
+                  - name: S3_SECRET_ACCESS_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: secretKey
+                        optional: true
+                  - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: external
+                        optional: true
+                  - name: SENTRY_NODESTORE_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-nodestore
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_PROFILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-profiles
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_FILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-files
+                        key: bucket
+                        optional: true
+                  ${{ else() }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 'local'
+                  - name: S3_ACCESS_KEY_ID
+                    value: ''
+                  ${{ endif() }}
+                  - name: SENTRY_WEB_URL
+                    value: 'http://${{ defaults.app_name }}-web:9000'
+                  - name: SENTRY_KAFKA_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: SENTRY_REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: SENTRY_REDIS_PORT
+                    value: '6379'
+                  - name: SENTRY_REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                ports:
+                - name: http
+                  containerPort: 3000
+                  protocol: TCP
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 51Mi
+                  limits:
+                    cpu: 500m
+                    memory: 512Mi
+                startupProbe:
+                  tcpSocket:
+                    port: 3000
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 60
+                readinessProbe:
+                  tcpSocket:
+                    port: 3000
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 6
+                livenessProbe:
+                  tcpSocket:
+                    port: 3000
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+                volumeMounts:
+                - name: vn-workvn-relay
+                  mountPath: /work/.relay
+      securityContext:
+        fsGroup: 65532
+      volumes:
+      - name: ${{ defaults.app_name }}-relay-cm
+        configMap:
+          name: ${{ defaults.app_name }}-relay
+  volumeClaimTemplates:
+  - metadata:
+      name: vn-workvn-relay
+      labels:
+        app: ${{ defaults.app_name }}-relay
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-relay
+      annotations:
+        path: /work/.relay
+        value: '1'
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      resources:
+        requests:
+          storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-relay
+  labels:
+    app: ${{ defaults.app_name }}-relay
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-relay
+spec:
+  ports:
+  - name: http
+    port: 3000
+    targetPort: 3000
+    protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-relay
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-web
+  annotations:
+    originImageName: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-web
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-web
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-web
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-web
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-web
+                image: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'run'
+                - 'web'
+                env:
+                  - name: SENTRY_PUBLIC_URL
+                    value: 'https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}'
+                  - name: SENTRY_SYSTEM_SECRET_KEY
+                    value: '${{ defaults.sentry_secret_key }}'
+                  - name: SENTRY_PG_HOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: SENTRY_PG_PORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: SENTRY_PG_USER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: SENTRY_PG_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                  - name: SENTRY_REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: SENTRY_REDIS_PORT
+                    value: '6379'
+                  - name: SENTRY_REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_KAFKA_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: SNUBA
+                    value: 'http://${{ defaults.app_name }}-snuba-api:1218'
+                  - name: SENTRY_INTERNAL_STORAGE_URL
+                    value: 'http://${{ defaults.app_name }}-storage:8333'
+                  - name: SENTRY_SYMBOLICATOR_URL
+                    value: 'http://${{ defaults.app_name }}-symbolicator:3021'
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                  - name: SENTRY_TASKWORKER_CONCURRENCY
+                    value: '2'
+                  ${{ if(inputs.enable_s3_storage === 'true') }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 's3'
+                  - name: S3_ACCESS_KEY_ID
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: accessKey
+                        optional: true
+                  - name: S3_SECRET_ACCESS_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: secretKey
+                        optional: true
+                  - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: external
+                        optional: true
+                  - name: SENTRY_NODESTORE_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-nodestore
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_PROFILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-profiles
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_FILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-files
+                        key: bucket
+                        optional: true
+                  ${{ else() }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 'local'
+                  - name: S3_ACCESS_KEY_ID
+                    value: ''
+                  ${{ endif() }}
+                ports:
+                - name: http
+                  containerPort: 9000
+                  protocol: TCP
+                resources:
+                  requests:
+                    cpu: 100m
+                    memory: 102Mi
+                  limits:
+                    cpu: 1
+                    memory: 1024Mi
+                startupProbe:
+                  httpGet:
+                    path: /_health/
+                    port: http
+                    scheme: HTTP
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 90
+                readinessProbe:
+                  httpGet:
+                    path: /_health/
+                    port: http
+                    scheme: HTTP
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 6
+                livenessProbe:
+                  httpGet:
+                    path: /_health/
+                    port: http
+                    scheme: HTTP
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-web
+  labels:
+    app: ${{ defaults.app_name }}-web
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-web
+spec:
+  ports:
+  - name: http
+    port: 9000
+    targetPort: 9000
+    protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-web
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-taskworker
+  annotations:
+    originImageName: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-taskworker
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-taskworker
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-taskworker
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-taskworker
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+              - name: wait-taskbroker
+                image: busybox:1.36.1
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'until nc -z ${{ defaults.app_name }}-taskbroker 50051; do sleep 2; done'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-taskworker
+                image: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'run'
+                - 'taskworker'
+                - '--concurrency=2'
+                - '--rpc-host=${{ defaults.app_name }}-taskbroker:50051'
+                - '--health-check-file-path=/tmp/health.txt'
+                - '--max-child-task-count=10000'
+                env:
+                  - name: SENTRY_PUBLIC_URL
+                    value: 'https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}'
+                  - name: SENTRY_SYSTEM_SECRET_KEY
+                    value: '${{ defaults.sentry_secret_key }}'
+                  - name: SENTRY_PG_HOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: SENTRY_PG_PORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: SENTRY_PG_USER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: SENTRY_PG_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                  - name: SENTRY_REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: SENTRY_REDIS_PORT
+                    value: '6379'
+                  - name: SENTRY_REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_KAFKA_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: SNUBA
+                    value: 'http://${{ defaults.app_name }}-snuba-api:1218'
+                  - name: SENTRY_INTERNAL_STORAGE_URL
+                    value: 'http://${{ defaults.app_name }}-storage:8333'
+                  - name: SENTRY_SYMBOLICATOR_URL
+                    value: 'http://${{ defaults.app_name }}-symbolicator:3021'
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                  - name: SENTRY_TASKWORKER_CONCURRENCY
+                    value: '2'
+                  ${{ if(inputs.enable_s3_storage === 'true') }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 's3'
+                  - name: S3_ACCESS_KEY_ID
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: accessKey
+                        optional: true
+                  - name: S3_SECRET_ACCESS_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: secretKey
+                        optional: true
+                  - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: external
+                        optional: true
+                  - name: SENTRY_NODESTORE_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-nodestore
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_PROFILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-profiles
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_FILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-files
+                        key: bucket
+                        optional: true
+                  ${{ else() }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 'local'
+                  - name: S3_ACCESS_KEY_ID
+                    value: ''
+                  ${{ endif() }}
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 102Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1024Mi
+                startupProbe:
+                  exec:
+                    command:
+                    - /bin/sh
+                    - -c
+                    - 'test -f /tmp/health.txt'
+                  periodSeconds: 10
+                  failureThreshold: 60
+                readinessProbe:
+                  exec:
+                    command:
+                    - /bin/sh
+                    - -c
+                    - 'test -f /tmp/health.txt'
+                  periodSeconds: 10
+                  failureThreshold: 3
+                livenessProbe:
+                  exec:
+                    command:
+                    - /bin/sh
+                    - -c
+                    - 'test -f /tmp/health.txt'
+                  periodSeconds: 30
+                  failureThreshold: 3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-taskscheduler
+  annotations:
+    originImageName: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-taskscheduler
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-taskscheduler
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-taskscheduler
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-taskscheduler
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-taskscheduler
+                image: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'run'
+                - 'taskworker-scheduler'
+                env:
+                  - name: SENTRY_PUBLIC_URL
+                    value: 'https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}'
+                  - name: SENTRY_SYSTEM_SECRET_KEY
+                    value: '${{ defaults.sentry_secret_key }}'
+                  - name: SENTRY_PG_HOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: SENTRY_PG_PORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: SENTRY_PG_USER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: SENTRY_PG_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                  - name: SENTRY_REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: SENTRY_REDIS_PORT
+                    value: '6379'
+                  - name: SENTRY_REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_KAFKA_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: SNUBA
+                    value: 'http://${{ defaults.app_name }}-snuba-api:1218'
+                  - name: SENTRY_INTERNAL_STORAGE_URL
+                    value: 'http://${{ defaults.app_name }}-storage:8333'
+                  - name: SENTRY_SYMBOLICATOR_URL
+                    value: 'http://${{ defaults.app_name }}-symbolicator:3021'
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                  - name: SENTRY_TASKWORKER_CONCURRENCY
+                    value: '2'
+                  ${{ if(inputs.enable_s3_storage === 'true') }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 's3'
+                  - name: S3_ACCESS_KEY_ID
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: accessKey
+                        optional: true
+                  - name: S3_SECRET_ACCESS_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: secretKey
+                        optional: true
+                  - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: external
+                        optional: true
+                  - name: SENTRY_NODESTORE_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-nodestore
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_PROFILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-profiles
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_FILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-files
+                        key: bucket
+                        optional: true
+                  ${{ else() }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 'local'
+                  - name: S3_ACCESS_KEY_ID
+                    value: ''
+                  ${{ endif() }}
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 51Mi
+                  limits:
+                    cpu: 500m
+                    memory: 512Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-events-consumer
+  annotations:
+    originImageName: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-events-consumer
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-events-consumer
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-events-consumer
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-events-consumer
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-events-consumer
+                image: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'run'
+                - 'consumer'
+                - 'ingest-events'
+                - '--consumer-group'
+                - 'ingest-consumer'
+                - '--auto-offset-reset=earliest'
+                - '--no-strict-offset-reset'
+                - '--healthcheck-file-path'
+                - '/tmp/health.txt'
+                - '--max-poll-interval-ms'
+                - '300000'
+                env:
+                  - name: SENTRY_PUBLIC_URL
+                    value: 'https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}'
+                  - name: SENTRY_SYSTEM_SECRET_KEY
+                    value: '${{ defaults.sentry_secret_key }}'
+                  - name: SENTRY_PG_HOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: SENTRY_PG_PORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: SENTRY_PG_USER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: SENTRY_PG_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                  - name: SENTRY_REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: SENTRY_REDIS_PORT
+                    value: '6379'
+                  - name: SENTRY_REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_KAFKA_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: SNUBA
+                    value: 'http://${{ defaults.app_name }}-snuba-api:1218'
+                  - name: SENTRY_INTERNAL_STORAGE_URL
+                    value: 'http://${{ defaults.app_name }}-storage:8333'
+                  - name: SENTRY_SYMBOLICATOR_URL
+                    value: 'http://${{ defaults.app_name }}-symbolicator:3021'
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                  - name: SENTRY_TASKWORKER_CONCURRENCY
+                    value: '2'
+                  ${{ if(inputs.enable_s3_storage === 'true') }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 's3'
+                  - name: S3_ACCESS_KEY_ID
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: accessKey
+                        optional: true
+                  - name: S3_SECRET_ACCESS_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: secretKey
+                        optional: true
+                  - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: external
+                        optional: true
+                  - name: SENTRY_NODESTORE_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-nodestore
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_PROFILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-profiles
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_FILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-files
+                        key: bucket
+                        optional: true
+                  ${{ else() }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 'local'
+                  - name: S3_ACCESS_KEY_ID
+                    value: ''
+                  ${{ endif() }}
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 102Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1024Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-attachments-consumer
+  annotations:
+    originImageName: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-attachments-consumer
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-attachments-consumer
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-attachments-consumer
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-attachments-consumer
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-attachments-consumer
+                image: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'run'
+                - 'consumer'
+                - 'ingest-attachments'
+                - '--consumer-group'
+                - 'ingest-consumer'
+                - '--auto-offset-reset=earliest'
+                - '--no-strict-offset-reset'
+                - '--healthcheck-file-path'
+                - '/tmp/health.txt'
+                - '--max-poll-interval-ms'
+                - '300000'
+                env:
+                  - name: SENTRY_PUBLIC_URL
+                    value: 'https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}'
+                  - name: SENTRY_SYSTEM_SECRET_KEY
+                    value: '${{ defaults.sentry_secret_key }}'
+                  - name: SENTRY_PG_HOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: SENTRY_PG_PORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: SENTRY_PG_USER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: SENTRY_PG_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                  - name: SENTRY_REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: SENTRY_REDIS_PORT
+                    value: '6379'
+                  - name: SENTRY_REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_KAFKA_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: SNUBA
+                    value: 'http://${{ defaults.app_name }}-snuba-api:1218'
+                  - name: SENTRY_INTERNAL_STORAGE_URL
+                    value: 'http://${{ defaults.app_name }}-storage:8333'
+                  - name: SENTRY_SYMBOLICATOR_URL
+                    value: 'http://${{ defaults.app_name }}-symbolicator:3021'
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                  - name: SENTRY_TASKWORKER_CONCURRENCY
+                    value: '2'
+                  ${{ if(inputs.enable_s3_storage === 'true') }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 's3'
+                  - name: S3_ACCESS_KEY_ID
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: accessKey
+                        optional: true
+                  - name: S3_SECRET_ACCESS_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: secretKey
+                        optional: true
+                  - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: external
+                        optional: true
+                  - name: SENTRY_NODESTORE_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-nodestore
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_PROFILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-profiles
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_FILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-files
+                        key: bucket
+                        optional: true
+                  ${{ else() }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 'local'
+                  - name: S3_ACCESS_KEY_ID
+                    value: ''
+                  ${{ endif() }}
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 102Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1024Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-post-process-forwarder-errors
+  annotations:
+    originImageName: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-post-process-forwarder-errors
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-post-process-forwarder-errors
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-post-process-forwarder-errors
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-post-process-forwarder-errors
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-post-process-forwarder-errors
+                image: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+                imagePullPolicy: IfNotPresent
+                args:
+                - 'run'
+                - 'consumer'
+                - 'post-process-forwarder-errors'
+                - '--auto-offset-reset=earliest'
+                - '--no-strict-offset-reset'
+                - '--consumer-group'
+                - 'post-process-forwarder'
+                - '--synchronize-commit-log-topic=snuba-commit-log'
+                - '--synchronize-commit-group=snuba-consumers'
+                - '--healthcheck-file-path'
+                - '/tmp/health.txt'
+                - '--max-poll-interval-ms'
+                - '300000'
+                env:
+                  - name: SENTRY_PUBLIC_URL
+                    value: 'https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}'
+                  - name: SENTRY_SYSTEM_SECRET_KEY
+                    value: '${{ defaults.sentry_secret_key }}'
+                  - name: SENTRY_PG_HOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: SENTRY_PG_PORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: SENTRY_PG_USER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: SENTRY_PG_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                  - name: SENTRY_REDIS_HOST
+                    value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                  - name: SENTRY_REDIS_PORT
+                    value: '6379'
+                  - name: SENTRY_REDIS_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-redis-redis-account-default
+                        key: password
+                  - name: SENTRY_KAFKA_BROKERS
+                    value: '${{ defaults.app_name }}-kafka-broker:9092'
+                  - name: SNUBA
+                    value: 'http://${{ defaults.app_name }}-snuba-api:1218'
+                  - name: SENTRY_INTERNAL_STORAGE_URL
+                    value: 'http://${{ defaults.app_name }}-storage:8333'
+                  - name: SENTRY_SYMBOLICATOR_URL
+                    value: 'http://${{ defaults.app_name }}-symbolicator:3021'
+                  - name: SENTRY_EVENT_RETENTION_DAYS
+                    value: '30'
+                  - name: SENTRY_TASKWORKER_CONCURRENCY
+                    value: '2'
+                  ${{ if(inputs.enable_s3_storage === 'true') }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 's3'
+                  - name: S3_ACCESS_KEY_ID
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: accessKey
+                        optional: true
+                  - name: S3_SECRET_ACCESS_KEY
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: secretKey
+                        optional: true
+                  - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key
+                        key: external
+                        optional: true
+                  - name: SENTRY_NODESTORE_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-nodestore
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_PROFILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-profiles
+                        key: bucket
+                        optional: true
+                  - name: SENTRY_FILES_BUCKET
+                    valueFrom:
+                      secretKeyRef:
+                        name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-files
+                        key: bucket
+                        optional: true
+                  ${{ else() }}
+                  - name: SENTRY_OBJECT_STORAGE_MODE
+                    value: 'local'
+                  - name: S3_ACCESS_KEY_ID
+                    value: ''
+                  ${{ endif() }}
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 102Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1024Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ${{ defaults.app_name }}-cleanup
+  labels:
+    cloud.sealos.io/cronjob: ${{ defaults.app_name }}-cleanup
+    cronjob-launchpad-name: ''
+    cronjob-type: image
+spec:
+  schedule: '0 2 * * *'
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: ${{ defaults.app_name }}-cleanup
+            cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-cleanup
+        spec:
+          restartPolicy: OnFailure
+          initContainers:
+                  - name: wait-bootstrap
+                    image: postgres:16.4-alpine
+                    imagePullPolicy: IfNotPresent
+                    command:
+                    - '/bin/sh'
+                    - '-c'
+                    - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                    env:
+                      - name: PGHOST
+                        valueFrom:
+                          secretKeyRef:
+                            name: ${{ defaults.app_name }}-pg-conn-credential
+                            key: host
+                      - name: PGPORT
+                        valueFrom:
+                          secretKeyRef:
+                            name: ${{ defaults.app_name }}-pg-conn-credential
+                            key: port
+                      - name: PGUSER
+                        valueFrom:
+                          secretKeyRef:
+                            name: ${{ defaults.app_name }}-pg-conn-credential
+                            key: username
+                      - name: PGPASSWORD
+                        valueFrom:
+                          secretKeyRef:
+                            name: ${{ defaults.app_name }}-pg-conn-credential
+                            key: password
+                    resources:
+                      requests:
+                        cpu: 50m
+                        memory: 12Mi
+                      limits:
+                        cpu: 500m
+                        memory: 128Mi
+          containers:
+                - name: ${{ defaults.app_name }}-cleanup
+                  image: ghcr.io/yangchuansheng/sentry:26.11.0-s3.1
+                  imagePullPolicy: IfNotPresent
+                  args:
+                  - 'cleanup'
+                  - '--days'
+                  - '30'
+                  env:
+                    - name: SENTRY_PUBLIC_URL
+                      value: 'https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}'
+                    - name: SENTRY_SYSTEM_SECRET_KEY
+                      value: '${{ defaults.sentry_secret_key }}'
+                    - name: SENTRY_PG_HOST
+                      valueFrom:
+                        secretKeyRef:
+                          name: ${{ defaults.app_name }}-pg-conn-credential
+                          key: host
+                    - name: SENTRY_PG_PORT
+                      valueFrom:
+                        secretKeyRef:
+                          name: ${{ defaults.app_name }}-pg-conn-credential
+                          key: port
+                    - name: SENTRY_PG_USER
+                      valueFrom:
+                        secretKeyRef:
+                          name: ${{ defaults.app_name }}-pg-conn-credential
+                          key: username
+                    - name: SENTRY_PG_PASSWORD
+                      valueFrom:
+                        secretKeyRef:
+                          name: ${{ defaults.app_name }}-pg-conn-credential
+                          key: password
+                    - name: SENTRY_REDIS_HOST
+                      value: '${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local'
+                    - name: SENTRY_REDIS_PORT
+                      value: '6379'
+                    - name: SENTRY_REDIS_PASSWORD
+                      valueFrom:
+                        secretKeyRef:
+                          name: ${{ defaults.app_name }}-redis-redis-account-default
+                          key: password
+                    - name: SENTRY_KAFKA_BROKERS
+                      value: '${{ defaults.app_name }}-kafka-broker:9092'
+                    - name: SNUBA
+                      value: 'http://${{ defaults.app_name }}-snuba-api:1218'
+                    - name: SENTRY_INTERNAL_STORAGE_URL
+                      value: 'http://${{ defaults.app_name }}-storage:8333'
+                    - name: SENTRY_SYMBOLICATOR_URL
+                      value: 'http://${{ defaults.app_name }}-symbolicator:3021'
+                    - name: SENTRY_EVENT_RETENTION_DAYS
+                      value: '30'
+                    - name: SENTRY_TASKWORKER_CONCURRENCY
+                      value: '2'
+                    ${{ if(inputs.enable_s3_storage === 'true') }}
+                    - name: SENTRY_OBJECT_STORAGE_MODE
+                      value: 's3'
+                    - name: S3_ACCESS_KEY_ID
+                      valueFrom:
+                        secretKeyRef:
+                          name: object-storage-key
+                          key: accessKey
+                          optional: true
+                    - name: S3_SECRET_ACCESS_KEY
+                      valueFrom:
+                        secretKeyRef:
+                          name: object-storage-key
+                          key: secretKey
+                          optional: true
+                    - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+                      valueFrom:
+                        secretKeyRef:
+                          name: object-storage-key
+                          key: external
+                          optional: true
+                    - name: SENTRY_NODESTORE_BUCKET
+                      valueFrom:
+                        secretKeyRef:
+                          name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-nodestore
+                          key: bucket
+                          optional: true
+                    - name: SENTRY_PROFILES_BUCKET
+                      valueFrom:
+                        secretKeyRef:
+                          name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-profiles
+                          key: bucket
+                          optional: true
+                    - name: SENTRY_FILES_BUCKET
+                      valueFrom:
+                        secretKeyRef:
+                          name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-files
+                          key: bucket
+                          optional: true
+                    ${{ else() }}
+                    - name: SENTRY_OBJECT_STORAGE_MODE
+                      value: 'local'
+                    - name: S3_ACCESS_KEY_ID
+                      value: ''
+                    ${{ endif() }}
+                  resources:
+                    requests:
+                      cpu: 50m
+                      memory: 51Mi
+                    limits:
+                      cpu: 500m
+                      memory: 512Mi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-nginx
+  labels:
+    app: ${{ defaults.app_name }}-nginx
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-nginx
+data:
+  vn-etcvn-nginxvn-nginxvn-conf: |-
+    user nginx;
+    worker_processes auto;
+    error_log /var/log/nginx/error.log warn;
+    pid /var/run/nginx.pid;
+    events {
+      worker_connections 1024;
+    }
+    http {
+      include /etc/nginx/mime.types;
+      default_type application/octet-stream;
+      log_format main '$remote_addr - $remote_user [$time_local] "$request" '
+      '$status $body_bytes_sent "$http_referer" '
+      '"$http_user_agent" "$http_x_forwarded_for"';
+      access_log /var/log/nginx/access.log main;
+      sendfile on;
+      tcp_nopush on;
+      tcp_nodelay on;
+      reset_timedout_connection on;
+      keepalive_timeout 75s;
+      gzip off;
+      server_tokens off;
+      server_names_hash_bucket_size 64;
+      types_hash_max_size 2048;
+      types_hash_bucket_size 64;
+      client_body_buffer_size 64k;
+      client_max_body_size 100m;
+      proxy_http_version 1.1;
+      proxy_redirect off;
+      proxy_buffer_size 128k;
+      proxy_buffers 4 256k;
+      proxy_busy_buffers_size 256k;
+      set_real_ip_from 10.0.0.0/8;
+      set_real_ip_from 172.16.0.0/12;
+      set_real_ip_from 192.168.0.0/16;
+      real_ip_header X-Forwarded-For;
+      real_ip_recursive on;
+      proxy_set_header Connection '';
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_set_header X-Request-Id $request_id;
+      proxy_read_timeout 300s;
+      proxy_send_timeout 300s;
+      upstream relay {
+        server ${{ defaults.app_name }}-relay:3000;
+        keepalive 2;
+      }
+      upstream sentry {
+        server ${{ defaults.app_name }}-web:9000;
+        keepalive 2;
+      }
+      server {
+        listen 80;
+        location /api/store/ {
+          proxy_pass http://relay;
+        }
+        location ~ ^/api/[1-9]\d*/ {
+          proxy_pass http://relay;
+        }
+        location ^~ /api/0/relays/ {
+          proxy_pass http://relay;
+        }
+        location ^~ /js-sdk/ {
+          root /var/www/;
+          add_header Access-Control-Allow-Origin *;
+        }
+        location / {
+          proxy_pass http://sentry;
+        }
+        location /_assets/ {
+          proxy_pass http://sentry/_static/dist/sentry/;
+          proxy_hide_header Content-Disposition;
+        }
+        location /_static/ {
+          proxy_pass http://sentry;
+          proxy_hide_header Content-Disposition;
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-nginx
+  annotations:
+    originImageName: nginx:1.31.10-alpine
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-nginx
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-nginx
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-nginx
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-nginx
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+              - name: wait-bootstrap
+                image: postgres:16.4-alpine
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'set -eu; until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1; do sleep 2; done; until [ "$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -tAc "SELECT to_regclass(''public.sentry_bootstrap_complete'')")" = "sentry_bootstrap_complete" ]; do sleep 3; done'
+                env:
+                  - name: PGHOST
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: host
+                  - name: PGPORT
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: port
+                  - name: PGUSER
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: username
+                  - name: PGPASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${{ defaults.app_name }}-pg-conn-credential
+                        key: password
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+              - name: wait-web
+                image: busybox:1.36.1
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'until nc -z ${{ defaults.app_name }}-web 9000; do sleep 2; done'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+              - name: wait-relay
+                image: busybox:1.36.1
+                imagePullPolicy: IfNotPresent
+                command:
+                - '/bin/sh'
+                - '-c'
+                - 'until nc -z ${{ defaults.app_name }}-relay 3000; do sleep 2; done'
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+      containers:
+              - name: ${{ defaults.app_name }}-nginx
+                image: nginx:1.31.10-alpine
+                imagePullPolicy: IfNotPresent
+                ports:
+                - name: http
+                  containerPort: 80
+                  protocol: TCP
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 12Mi
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+                startupProbe:
+                  httpGet:
+                    path: /
+                    port: http
+                    scheme: HTTP
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 90
+                readinessProbe:
+                  httpGet:
+                    path: /
+                    port: http
+                    scheme: HTTP
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 6
+                livenessProbe:
+                  httpGet:
+                    path: /
+                    port: http
+                    scheme: HTTP
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+                volumeMounts:
+                - name: ${{ defaults.app_name }}-nginx-cm
+                  mountPath: /etc/nginx/nginx.conf
+                  subPath: vn-etcvn-nginxvn-nginxvn-conf
+      volumes:
+      - name: ${{ defaults.app_name }}-nginx-cm
+        configMap:
+          name: ${{ defaults.app_name }}-nginx
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-nginx
+  labels:
+    app: ${{ defaults.app_name }}-nginx
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-nginx
+spec:
+  ports:
+  - name: http
+    port: 80
+    targetPort: 80
+    protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-nginx
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-nginx
+  labels:
+    app: ${{ defaults.app_name }}-nginx
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-nginx
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-nginx
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/sentry/logo.png
+  name: Sentry Self-Hosted
+  type: link
