@@ -1,142 +1,156 @@
 # Deploy and Host Rustrak on Sealos
 
-Rustrak is a self-hosted, Sentry-compatible error tracking platform written in Rust. This Sealos template runs Rustrak `v0.36.1` in one container with SQLite storage, a public HTTPS address, and an App entry for issues, logs, releases, performance events, crons, and alerts.
+Rustrak is a self-hosted, Sentry-compatible error tracking platform written in Rust. This template runs Rustrak `v0.38.1` with SQLite by default or a managed KubeBlocks PostgreSQL database, persistent storage, a public HTTPS endpoint, and a ready-to-use dashboard.
 
-![Rustrak homepage with the error tracking dashboard preview](https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/rustrak/website-screenshot.webp)
+![Rustrak error tracking website](https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/rustrak/website-screenshot.webp)
 
 ## About Hosting Rustrak
 
-Rustrak accepts events from the official Sentry SDKs and serves the ingestion API, REST API, and dashboard from container port `8080`. The application groups incoming events into issues, stores logs and releases, and exposes performance, Web Vitals, cron, alert, and agent views from one interface.
+Rustrak accepts application events through the Sentry envelope and store protocols, so existing Sentry SDKs can send exceptions, messages, releases, and performance data by switching the DSN. The dashboard groups events into issues and provides search, stack traces, event timelines, project settings, logs, performance views, uptime checks, crons, alerts, and AI agent traces from one interface.
 
-This template runs one StatefulSet replica with SQLite inside the same container. The database lives at `/data/rustrak.db`, uploaded source maps live under `/data/sourcemaps`, and a 1Gi ReadWriteOnce volume keeps both across Pod replacements and upgrades. Sealos adds a ClusterIP Service, a managed HTTPS Ingress, and an App entry for the dashboard.
+Rustrak runs as one StatefulSet replica on container port `8080`. The default SQLite database lives at `/data/rustrak.db`; the PostgreSQL option uses the `v0.38.1-postgres` image and a KubeBlocks PostgreSQL 16.4.0 cluster. A 1Gi `/data` volume also keeps uploaded source maps, ingest artifacts, plugins, and other local runtime files across Pod replacements and upgrades.
 
-On the first start with an empty database, Rustrak creates the owner account from the `admin_email` and `admin_password` inputs. Sign in with those credentials, create a project, and copy its DSN into the Sentry SDK of your application.
+Sealos provisions the ClusterIP Service, managed HTTPS Ingress, certificate, App entry, persistent volume, and optional PostgreSQL cluster. On the first start with an empty database, Rustrak creates the owner account from the required `admin_email` and `admin_password` inputs. Sign in at `/login`, create a project, copy its DSN, and send an event from a Sentry SDK.
 
 ## Common Use Cases
 
-- **Self-hosted error tracking**: Keep application exceptions, stack traces, and release context on infrastructure you control.
-- **Sentry SDK compatibility**: Point existing JavaScript, Python, Go, Rust, or mobile Sentry SDKs at a Rustrak DSN.
-- **Small-team monitoring**: Combine issues, logs, releases, performance events, Web Vitals, crons, and alerts in one workspace.
-- **Side projects and internal tools**: Run a lightweight tracker for services that need a private ingestion endpoint.
-- **Agent and automation monitoring**: Capture errors and traces from AI agents and background jobs through the same Sentry-compatible protocol.
+- **Self-hosted error tracking**: Keep stack traces, events, issues, and release context inside your own cloud workspace.
+- **Sentry SDK compatibility**: Point JavaScript, Python, Go, Rust, PHP, mobile, or backend Sentry SDKs at a Rustrak DSN.
+- **Small-team application monitoring**: Bring issues, logs, releases, performance events, uptime checks, crons, and alerts into one workspace.
+- **Private side projects and internal tools**: Run a compact tracker with a generated HTTPS address and a persistent data volume.
+- **AI agent and job monitoring**: Capture failures and traces from agents, automations, workers, and scheduled jobs through the Sentry protocol.
 
 ## Dependencies for Rustrak Hosting
 
-- A Sealos workspace with capacity for one Rustrak replica and one 1Gi persistent volume.
+- A Sealos workspace with capacity for one Rustrak replica and one 1Gi application volume.
+- The SQLite backend requires no external database; PostgreSQL adds one KubeBlocks cluster and one 1Gi database volume.
+- A valid email address and a strong password for the initial owner account.
+- Network access to Docker Hub for `rustrak/rustrak-server:v0.38.1` or `rustrak/rustrak-server:v0.38.1-postgres`.
 - A modern browser for the dashboard, project setup, and DSN management.
-- Network access to Docker Hub for the `rustrak/rustrak-server:v0.36.1` image.
-- An SMTP relay when you enable email alerts or team invitations.
+- Optional: an SMTP relay for email invitations and alert delivery.
 
 ### Deployment Dependencies
 
-- [Rustrak website](https://rustrak.dev) - Product overview and self-hosting documentation
+- [Rustrak website](https://rustrak.dev) - Product overview and self-hosting entry point
 - [Rustrak installation guide](https://rustrak.dev/getting-started/installation) - Docker, Compose, SQLite, and PostgreSQL setup
 - [Rustrak environment variables](https://rustrak.dev/configuration/environment) - Server, database, security, email, and rate-limit settings
 - [Rustrak production checklist](https://rustrak.dev/configuration/production) - HTTPS, session secrets, backups, and reverse-proxy guidance
 - [Rustrak GitHub repository](https://github.com/rustrak/rustrak) - Source code, releases, and issue tracker
+- [Rustrak v0.38.1 release](https://github.com/rustrak/rustrak/releases/tag/v0.38.1) - Release notes for the deployed version
 - [Rustrak Docker image](https://hub.docker.com/r/rustrak/rustrak-server) - Published server tags
-- [Rustrak v0.36.1 release](https://github.com/rustrak/rustrak/releases/tag/v0.36.1) - Release notes for the deployed version
 - [Sealos documentation](https://sealos.io/docs) - Platform concepts and operations
 
 ## Implementation Details
 
 **Architecture Components:**
 
-- **Rustrak StatefulSet**: One replica running `rustrak/rustrak-server:v0.36.1` on container port `8080`, serving the dashboard, REST API, and Sentry event ingestion.
-- **SQLite data volume**: One 1Gi ReadWriteOnce claim named `vn-data`, mounted at `/data`, holding `/data/rustrak.db` and uploaded source maps under `/data/sourcemaps`.
-- **Service**: ClusterIP port `80` forwarding to the named `http` container port.
-- **Ingress**: Sealos-managed HTTPS hostname with a 32Mi request-body limit, 64k client and proxy buffers, 300-second proxy timeouts, and 30-day caching for static assets.
-- **App entry**: Opens the dashboard at `/`; unauthenticated visitors reach the `/login` page.
-- **Health probes**: Startup and readiness call `GET /health/ready`; liveness calls `GET /health`.
-- **Runtime security**: The Pod runs as UID/GID `65532` with `runAsNonRoot`, `fsGroup`, the `RuntimeDefault` seccomp profile, `allowPrivilegeEscalation: false`, and all Linux capabilities dropped.
+- **Rustrak StatefulSet**: One replica running `rustrak/rustrak-server:v0.38.1` for SQLite or `rustrak/rustrak-server:v0.38.1-postgres` for PostgreSQL on container port `8080`.
+- **Dashboard and ingestion API**: The same process serves the browser dashboard at `/`, authentication at `/login`, the management API under `/api`, and Sentry-compatible ingestion endpoints.
+- **Application volume**: One 1Gi ReadWriteOnce volume named `vn-data`, mounted at `/data` for the SQLite database, source maps, ingest artifacts, plugins, and local runtime state.
+- **SQLite backend**: The default database at `/data/rustrak.db`, suited to personal projects and small teams.
+- **PostgreSQL backend**: A KubeBlocks PostgreSQL 16.4.0 cluster named `<app>-pg` with one replica and a 1Gi volume; the `<app>-pg-init` Job creates the `rustrak` database, and a `wait-for-postgres` init container gates application startup.
+- **Service and Ingress**: A ClusterIP Service on port `80` forwards to the named `http` port; a Sealos-managed Ingress publishes the dashboard and ingestion endpoint over HTTPS.
+- **App entry**: Opens the Rustrak public URL and redirects unauthenticated visitors to `/login`.
+- **Health probes**: `/health` drives startup and liveness checks; `/health/ready` verifies the database and digest service before traffic is accepted.
+- **Runtime security**: The application Pod runs as UID/GID `65532` with `runAsNonRoot`, `fsGroup`, `allowPrivilegeEscalation: false`, all capabilities dropped, and the `RuntimeDefault` seccomp profile.
 
 **Configuration:**
 
-- **Image**: `rustrak/rustrak-server:v0.36.1`
+- **Image selection**: `enable_postgresql: "false"` uses the SQLite image; `enable_postgresql: "true"` uses the PostgreSQL image and creates the managed database.
 - **Container port**: `8080`
 - **Public URL**: `https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}`
-- **Public URL variable**: `PUBLIC_URL` receives the generated HTTPS address and is embedded in every project DSN.
-- **Administrator bootstrap**: `CREATE_SUPERUSER` combines `admin_email` and `admin_password`; Rustrak uses it only when the database has no users.
-- **Session secret**: `SESSION_SECRET_KEY` receives `${{ base64(random(64)) }}`, about 88 characters, and remains stable for the life of the deployment.
-- **HTTPS proxy mode**: `SSL_PROXY=true` enables secure cookies and correct scheme handling behind the Sealos Ingress.
-- **Telemetry**: `RUSTRAK_TELEMETRY=off` disables the anonymous six-hour usage report.
-- **Timezone**: `TZ=Asia/Shanghai` sets the container timezone; Rustrak log timestamps use their own configurable timezone.
-- **Persistence**: The SQLite database and source maps share the 1Gi `/data` volume; container storage stays stateless.
-- **Health checks**: The startup probe allows 180 seconds, readiness runs every 10 seconds, and liveness runs every 20 seconds.
-- **First-boot behavior**: Rustrak creates the owner account, applies migrations, and starts serving the dashboard and ingestion endpoints.
+- **Public URL variable**: `PUBLIC_URL` receives the generated HTTPS address and is embedded in each project DSN.
+- **Owner bootstrap**: `CREATE_SUPERUSER` receives `admin_email:admin_password`; Rustrak uses it only while the selected database contains no users.
+- **Session secret**: `SESSION_SECRET_KEY` receives a stable Base64 value generated from 64 random bytes, producing about 88 characters for secure sessions behind the HTTPS proxy.
+- **HTTPS proxy mode**: `SSL_PROXY=true` enables secure cookies and correct external scheme handling.
+- **PostgreSQL connection**: `DATABASE_URL` is composed from the KubeBlocks credential Secret, and `DATABASE_MAX_CONNECTIONS=10` sets the application pool limit.
+- **Telemetry**: `RUSTRAK_TELEMETRY=off` disables the anonymous usage report.
+- **Timezone**: `TZ=Asia/Shanghai`
+- **Ingress limits**: Request bodies up to 32Mi, 64k client and proxy buffers, enlarged request headers, and 300-second proxy timeouts support source-map uploads and long ingestion requests.
+- **Stateful topology**: One Rustrak process and one writer serve each database; the StatefulSet, Service, Ingress, and App entry share the same application identity.
 
 **Resource Allocation:**
 
 | Component | CPU Request | CPU Limit | Memory Request | Memory Limit | Storage |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Rustrak | 50m | 500m | 12Mi | 128Mi | 1Gi |
+| PostgreSQL | 50m | 500m | 51Mi | 512Mi | 1Gi |
+| wait-for-postgres (init) | 50m | 500m | 12Mi | 128Mi | - |
+| pg-init Job | 50m | 500m | 12Mi | 128Mi | - |
 
-A live deployment reached `1/1 Ready` with zero restarts and answered `/health` and `/health/ready` with HTTP 200. Deleting the Pod preserved the owner account, the `Sealos QA` project, and its stored event; the replacement Pod returned to Ready with zero restarts. A 12-view authenticated navigation pass stayed near 24Mi of memory, and the replacement Pod idled near 16Mi with about 1m CPU.
+Live validation covered both database branches. The SQLite deployment reached Ready with zero restarts, created an owner and project, accepted a Sentry event, and displayed the stack trace. A replacement Pod returned to Ready in 8 seconds with the owner, project, and event intact; an 18-sample steady-state run used about `15Mi` memory and `4m` CPU. The PostgreSQL deployment completed database provisioning, the init Job, migrations, login, project creation, DSN ingestion, and event detail rendering with zero restarts; the application database contained one user, one issue, and one event.
 
 ## Why Deploy Rustrak on Sealos?
 
-Sealos is an AI-assisted cloud operating system built on Kubernetes. It combines the application, storage, HTTPS entry, and operations surface in one deployment flow:
+Sealos is an AI-assisted cloud operating system built on Kubernetes. It combines the application, database, storage, HTTPS entry, and operations surface in one deployment flow:
 
-- **One-click deployment**: Create the Rustrak StatefulSet, persistent volume, Service, Ingress, and App entry from one template.
-- **Persistent SQLite storage**: Keep issues, events, source maps, and account data across Pod restarts and upgrades.
-- **Public HTTPS**: Publish the dashboard and ingestion endpoint on a generated Sealos hostname with managed certificates.
+- **One-click deployment**: Create the StatefulSet, volume, Service, Ingress, App entry, and optional PostgreSQL cluster from one template.
+- **Backend choice**: Start with SQLite for a compact footprint or enable KubeBlocks PostgreSQL for a dedicated database service.
+- **Persistent storage**: Keep the SQLite database, source maps, plugins, and local runtime files on a managed volume.
+- **Managed HTTPS**: Publish the dashboard and Sentry ingestion endpoint on a generated hostname with an automatically managed certificate.
 - **Resource control**: Inspect and adjust CPU, memory, and storage from Canvas or the Sealos AI dialog.
-- **Kubernetes foundation**: Run the tracker with health probes, non-root security, and declarative resources.
-- **Pay-as-you-go capacity**: Start with the tested 128Mi profile and raise resources as event volume or retention grows.
+- **Kubernetes operations**: Run with health probes, non-root security, declarative storage, and visible Pod logs and events.
+- **Pay-as-you-go capacity**: Start with the tested 128Mi profile and add resources as event volume, source maps, or retention grow.
 
 ## Deployment Guide
 
 1. Open the [Rustrak template](https://sealos.io/products/app-store/rustrak) and click **Deploy Now**.
-2. Enter the administrator email address and a strong password. Rustrak creates this owner account on the first start.
-3. Keep the generated application name and hostname, and deploy with the default 1Gi volume.
-4. Wait 2-3 minutes for the StatefulSet, PersistentVolumeClaim, Service, Ingress, and HTTPS certificate to become ready.
-5. Open the generated Rustrak URL and sign in at `/login` with the email and password from step 2.
-6. Create a project, open its settings, and copy the DSN.
-7. Install the Sentry SDK in your application, set the DSN, and send a test event. The project issue list shows the event after ingestion.
+2. Enter a valid `admin_email` and a strong `admin_password`.
+3. Keep `enable_postgresql` off for SQLite or enable it for a KubeBlocks PostgreSQL database.
+4. Keep the generated application name, public hostname, and 1Gi volume, then deploy.
+5. Wait 2-3 minutes for the StatefulSet, database resources, health checks, and HTTPS certificate to become ready.
+6. Open the generated Rustrak URL and sign in at `/login` with the email and password from step 2.
+7. Create a project, copy its DSN, configure a Sentry SDK, and send a test event. The issue appears in the project issue list.
 
-### Login and Access
+### Login and First-Run Setup
 
-The dashboard entry is `/login`, and the initial account is the owner. Rustrak creates it from `admin_email` and `admin_password` only while the SQLite database has no users. Later changes to those inputs leave the existing account unchanged; the startup log reports `Superuser created` on the first boot or that creation was skipped because users already exist.
+The initial account is the Rustrak owner. The template passes `admin_email` and `admin_password` through `CREATE_SUPERUSER`; Rustrak creates the account only while the database has no users. After the first user exists, later changes to those inputs keep the current account and password unchanged. The startup log reports `Superuser created` on the first boot and `CREATE_SUPERUSER set but users already exist. Skipping superuser creation.` on later restarts.
 
-The session secret stays stable across Pod replacements, so an authenticated browser session survives a restart. Use **Settings → Members** to add team members and manage roles. Email invitations and alert emails require SMTP variables such as `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM`; the template ships without an SMTP relay.
+Open `/login` and use the configured owner credentials. The login page serves sign-in for existing users; new users join through the owner’s team and project workflow. Use **Settings → Members** to add team members and assign roles. Email invitations and alert emails require an SMTP relay through variables such as `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM`; the template ships without SMTP configuration.
 
-Rustrak has no dashboard password-reset flow. Store the owner password securely. When another administrator can sign in, that administrator can remove the account under **Settings → Members** and invite it again with a new password.
+Rustrak has no self-service password-reset flow in the dashboard. Store the owner password securely. When another owner account exists, it can remove and recreate an account under **Settings → Members**. When the sole owner password is unavailable, keep a backup of `/data` and the database before replacing the deployment.
+
+### Selecting a Database Backend
+
+Choose the backend during deployment. SQLite keeps the database and local artifacts together in `/data` and suits a small, single-node footprint. PostgreSQL uses the dedicated KubeBlocks cluster and stores application rows outside `/data`; source maps, ingest artifacts, and plugins remain on the application volume.
+
+The `enable_postgresql` input selects the matching server image and database wiring. Use a fresh deployment when moving an existing installation to the alternate backend, and migrate the relevant data through a tested application-level process.
 
 ## Scaling
 
-This template runs one Rustrak replica because SQLite and the `/data` ReadWriteOnce volume use a single writer. The single replica supports personal projects, small teams, and the documented SQLite range of about 1,000 events per hour.
+This template keeps one Rustrak replica for both backends. Rustrak documents one process per database, and the `/data` ReadWriteOnce volume carries local artifacts for a single writer. The single replica supports personal projects, small teams, and the documented SQLite range of about 1,000 events per hour; PostgreSQL handles larger event volumes while the application topology stays at one writer.
 
-Scale vertically from the Rustrak StatefulSet resource card. Increase memory when event ingestion, source-map processing, or long retention raises the working set, and increase CPU when request handling sustains throttling. Expand the 1Gi volume from the persistent-volume card as the database and stored source maps grow.
+Scale vertically from the Rustrak StatefulSet resource card. Increase memory when event ingestion, source-map processing, or long retention raises the working set. Increase CPU when request handling sustains throttling. Expand the 1Gi `/data` volume as source maps, plugins, and local artifacts grow; PostgreSQL mode also exposes a separate 1Gi database volume to expand as event retention increases.
 
-The server enforces global limits of 60,000 events per minute and 1,000,000 events per hour by default, with per-project limits of 20,000 events per minute and 300,000 events per hour. Lower `MAX_EVENTS_PER_MINUTE`, `MAX_EVENTS_PER_HOUR`, `MAX_EVENTS_PER_PROJECT_PER_MINUTE`, and `MAX_EVENTS_PER_PROJECT_PER_HOUR` for constrained deployments.
+The server defaults to 60,000 events per minute and 1,000,000 events per hour globally, with project limits of 20,000 events per minute and 300,000 events per hour. Adjust `MAX_EVENTS_PER_MINUTE`, `MAX_EVENTS_PER_HOUR`, `MAX_EVENTS_PER_PROJECT_PER_MINUTE`, and `MAX_EVENTS_PER_PROJECT_PER_HOUR` for constrained deployments.
 
-For sustained ingestion beyond the SQLite range, follow the official installation guide to deploy PostgreSQL and set `DATABASE_URL`. Keep one writer replica unless the official documentation for your target release confirms a broader topology.
+For sustained growth, keep the database and application pool within the available CPU and memory, monitor the PostgreSQL cluster separately, and increase storage before the event database or `/data` approaches capacity. Introduce horizontal application scaling only after confirming a shared database, shared artifact storage, and a supported multi-writer topology for the target release.
 
 ## Troubleshooting
 
-### Rustrak exits with a session secret length error
+### The administrator login fails after changing deployment inputs
 
-With `SSL_PROXY=true`, Rustrak requires a `SESSION_SECRET_KEY` of at least 64 characters. A 32-byte Base64 value produces 44 characters and fails with `SESSION_SECRET_KEY is 44 bytes, but at least 64 are required`. The template default uses 64 random bytes, which produces about 88 characters. Keep the generated value, or supply at least 64 characters when customizing the deployment.
+`CREATE_SUPERUSER` creates an account only when the database has no users. Changing `admin_email` or `admin_password` on an existing deployment leaves the original account and password in place. Use the credentials from the first deployment, or sign in with another owner, remove the account under **Settings → Members**, and create it again. Clear browser cookies for the Rustrak hostname when an old session conflicts with the current account.
 
-### The administrator login fails after changing the inputs
+### The PostgreSQL cluster remains in Creating
 
-`CREATE_SUPERUSER` creates an account only when the database has no users. Changing `admin_email` or `admin_password` on an existing deployment leaves the original account and password in place. Use the credentials from the first deployment, or sign in with another administrator, remove the account under **Settings → Members**, and invite it again. Clear browser cookies for the Rustrak hostname when an old session conflicts with the current account.
+Inspect the `<app>-pg` KubeBlocks cluster, the PostgreSQL Pod, and the `<app>-pg-init` Job. The application waits for PostgreSQL readiness before starting migrations, and the Job creates the `rustrak` database after the database port becomes ready. A slow image pull, insufficient workspace capacity, or an unavailable KubeBlocks storage class delays the whole chain. Confirm the cluster reaches `Running`, the init Job reaches `Complete`, and the Rustrak Pod becomes Ready.
 
-### Events do not arrive from an application
+### The Pod exits under a large event burst
 
-Confirm that the SDK uses the DSN shown in the project settings and that `PUBLIC_URL` matches the public HTTPS hostname. The template injects the generated Ingress hostname automatically; after changing the hostname or moving the instance, update `PUBLIC_URL` and restart the Pod. Send a request to `/health/ready` to confirm the server is ready, then inspect the application logs and the project issue list.
-
-### The Pod restarts under a large event burst
-
-SQLite is documented for about 1,000 events per hour. A burst above the rate limits, large source maps, or long retention can raise memory above the 128Mi limit. Check the Pod memory graph, lower the `MAX_EVENTS_PER_*` values, reduce source-map size, and raise the memory limit to the next tested tier. For sustained higher volume, move the database to PostgreSQL.
+The tested application profile uses a 128Mi memory limit. Large source maps, long retention, or a burst above the configured rate limits can raise memory use above that tier. Check Pod memory, `OOMKilled` status, and restart counts; lower the `MAX_EVENTS_PER_*` values and raise the memory limit to the next Sealos tier. Enable PostgreSQL for sustained event volume.
 
 ### Source-map uploads return HTTP 413
 
-The Ingress accepts request bodies up to 32Mi. Raise the `nginx.ingress.kubernetes.io/proxy-body-size` annotation when your source-map upload exceeds that size, and confirm the application-side source-map limit before retrying. The volume also needs free space for every stored map.
+The Ingress accepts request bodies up to 32Mi. Raise the `nginx.ingress.kubernetes.io/proxy-body-size` annotation when a source-map upload exceeds that size, and confirm the application-side source-map limit. The `/data` volume also needs enough free space for every stored map.
 
-### The dashboard loads but API requests fail
+### The dashboard loads while API requests fail
 
-Check the Ingress host and TLS certificate, then call `/health` and `/health/ready` through the public URL. Review the Pod log for database errors, secret validation failures, or volume permission problems. The container runs as UID `65532`; the `fsGroup` setting keeps the `/data` volume writable for that user.
+Check the Ingress host and TLS certificate, then call `/health` and `/health/ready` through the public URL. Review the Pod log for database errors, session-secret validation failures, or volume permission problems. The application runs as UID `65532`; `fsGroup` keeps `/data` writable for that user. For PostgreSQL mode, also verify the credential Secret, the `rustrak` database, and the KubeBlocks cluster status.
+
+### Sessions end after a configuration change
+
+The template generates a stable `SESSION_SECRET_KEY` for the deployment. Replacing that value invalidates existing cookies, and changing the public hostname also changes the cookie origin. Restore the original secret or sign in again on the new hostname. Keep the generated secret when updating unrelated settings.
 
 ### Getting Help
 
@@ -149,4 +163,4 @@ Check the Ingress host and TLS certificate, then call `/health` and `/health/rea
 
 ## License
 
-Rustrak is released under the [GNU Affero General Public License v3.0](https://github.com/rustrak/rustrak/blob/v0.36.1/LICENSE). This template is an independent deployment definition and is not affiliated with or endorsed by the Rustrak project. This Sealos template is distributed under the templates repository license.
+Rustrak is released under the [GNU Affero General Public License v3.0](https://github.com/rustrak/rustrak/blob/v0.38.1/LICENSE). This template is an independent deployment definition maintained in the Sealos templates repository and is distributed under the repository license.
