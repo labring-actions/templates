@@ -1,0 +1,539 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: fossbilling
+spec:
+  title: FOSSBilling
+  url: https://fossbilling.org
+  gitRepo: https://github.com/FOSSBilling/FOSSBilling
+  author: Sealos
+  description: Free and open-source billing and client management platform for hosting businesses, with invoicing, orders, support, and payment integrations.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/fossbilling/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/fossbilling/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/fossbilling/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: fossbilling-${{ random(8) }}
+    app_host:
+      type: string
+      value: fossbilling-${{ random(8) }}
+  inputs:
+    admin_name:
+      description: Display name for the initial FOSSBilling administrator.
+      type: string
+      default: Sealos Administrator
+      required: true
+    admin_email:
+      description: Email address used to sign in to the FOSSBilling admin area.
+      type: string
+      default: admin@example.com
+      required: true
+    admin_password:
+      description: Administrator password with at least 8 characters, one uppercase letter, one lowercase letter, and one number.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 面向主机与托管业务的免费开源账单和客户管理平台，覆盖发票、订单、工单和支付集成。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/fossbilling/README_zh.md
+      inputs:
+        admin_name:
+          description: FOSSBilling 初始管理员的显示名称。
+        admin_email:
+          description: 登录 FOSSBilling 管理后台使用的邮箱地址。
+        admin_password:
+          description: 管理员密码，至少 8 个字符，并包含大写字母、小写字母和数字。
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-mysql
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-mysql
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  finalizers:
+    - cluster.kubeblocks.io/finalizer
+  labels:
+    kb.io/database: mysql-8.4.2
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    clusterdefinition.kubeblocks.io/name: mysql
+    clusterversion.kubeblocks.io/name: mysql-8.4.2
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: mysql
+  clusterVersionRef: mysql-8.4.2
+  terminationPolicy: Delete
+  componentSpecs:
+    - name: mysql
+      componentDefRef: mysql
+      disableExporter: true
+      enabledLogs:
+        - error
+      replicas: 1
+      serviceAccountName: ${{ defaults.app_name }}-mysql
+      switchPolicy:
+        type: Noop
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ${{ defaults.app_name }}-data
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-scriptsvn-installvn-sh: |
+    set -eu
+    if [ -f /var/www/html/config.php ]; then
+      exec sleep 365d
+    fi
+    for i in $(seq 1 120); do
+      if curl -fsS http://127.0.0.1/install/install.php >/dev/null 2>&1; then
+        break
+      fi
+      sleep 2
+    done
+    if [ ! -f /var/www/html/config.php ]; then
+      status=$(curl -sS -o /tmp/install-result.html -w '%{http_code}' \
+        -X POST 'http://127.0.0.1/install/install.php?a=install' \
+        --data-urlencode 'agreement=1' \
+        --data-urlencode 'database_driver=pdo_mysql' \
+        --data-urlencode "database_hostname=$DB_HOST" \
+        --data-urlencode "database_port=$DB_PORT" \
+        --data-urlencode "database_name=$DB_NAME" \
+        --data-urlencode "database_username=$DB_USER" \
+        --data-urlencode "database_password=$DB_PASSWORD" \
+        --data-urlencode "admin_name=$ADMIN_NAME" \
+        --data-urlencode "admin_email=$ADMIN_EMAIL" \
+        --data-urlencode "admin_password=$ADMIN_PASSWORD" \
+        --data-urlencode 'currency_code=USD' \
+        --data-urlencode "system_url=$SYSTEM_URL" \
+        --data-urlencode 'trusted_proxy_enabled=1' \
+        --data-urlencode 'trusted_proxy_proxies=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.1' \
+        --data-urlencode 'trusted_proxy_headers=x_forwarded')
+      if [ "$status" != "200" ] || [ ! -f /var/www/html/config.php ]; then
+        echo "FOSSBilling installation failed with HTTP $status"
+        sed -n '1,200p' /tmp/install-result.html
+        exit 1
+      fi
+    fi
+    echo "FOSSBilling installation completed"
+    exec sleep 365d
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: fossbilling/fossbilling:0.8.9
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  minReadySeconds: 10
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-mysql
+          image: mysql:8.4.2
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -ec
+          args:
+            - |
+              for i in $(seq 1 150); do
+                if mysqladmin ping -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --silent; then
+                  break
+                fi
+                sleep 2
+              done
+              mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" \
+                -e 'CREATE DATABASE IF NOT EXISTS fossbilling CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;'
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+        - name: seed-app-data
+          image: fossbilling/fossbilling:0.8.9
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+                - DAC_OVERRIDE
+                - FOWNER
+          command:
+            - /bin/sh
+            - -ec
+          args:
+            - |
+              if [ ! -f /data/index.php ]; then
+                cp -a /var/www/html/. /data/
+              fi
+              chown www-data:www-data /data
+              chown -R www-data:www-data /data/data
+              chmod 775 /data
+          volumeMounts:
+            - name: app-data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: fossbilling/fossbilling:0.8.9
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - NET_BIND_SERVICE
+                - SETUID
+                - SETGID
+                - CHOWN
+                - DAC_OVERRIDE
+                - FOWNER
+          env:
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: password
+            - name: DB_NAME
+              value: fossbilling
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 80
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 102Mi
+            limits:
+              cpu: 1
+              memory: 1024Mi
+          startupProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - test -f /var/www/html/config.php && curl -fsS http://127.0.0.1/admin/ >/dev/null
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - test -f /var/www/html/config.php && curl -fsS http://127.0.0.1/admin/ >/dev/null
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - test -f /var/www/html/config.php && curl -fsS http://127.0.0.1/admin/ >/dev/null
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: app-data
+              mountPath: /var/www/html
+        - name: installer
+          image: fossbilling/fossbilling:0.8.9
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 33
+            runAsGroup: 33
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: password
+            - name: DB_NAME
+              value: fossbilling
+            - name: ADMIN_NAME
+              value: ${{ inputs.admin_name }}
+            - name: ADMIN_EMAIL
+              value: ${{ inputs.admin_email }}
+            - name: ADMIN_PASSWORD
+              value: ${{ inputs.admin_password }}
+            - name: SYSTEM_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}/
+          command:
+            - /bin/sh
+            - -c
+            - exec /bin/sh /scripts/install.sh
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: app-data
+              mountPath: /var/www/html
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /scripts/install.sh
+              subPath: vn-scriptsvn-installvn-sh
+      volumes:
+        - name: app-data
+          persistentVolumeClaim:
+            claimName: ${{ defaults.app_name }}-data
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/fossbilling/logo.png
+  name: FOSSBilling
+  type: link
