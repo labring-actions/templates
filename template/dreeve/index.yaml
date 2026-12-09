@@ -1,0 +1,359 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: dreeve
+spec:
+  title: Dreeve
+  url: https://dreeve.app
+  gitRepo: https://github.com/dreeveapp/dreeve
+  author: Sealos
+  description: Self-hosted sports and fitness dashboard for activities, gear, segments, heatmaps, and long-term training trends.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/dreeve/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/dreeve/logo.svg
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/dreeve/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: dreeve-${{ random(8) }}
+    app_host:
+      type: string
+      value: dreeve-${{ random(8) }}
+    app_secret:
+      type: string
+      value: ${{ random(64) }}
+  inputs:
+    admin_password:
+      description: Password for the Dreeve administrator account. Use at least 12 characters.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 自托管运动与健身数据面板，汇总活动、装备、赛段、热力图和长期训练趋势。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/dreeve/README_zh.md
+      inputs:
+        admin_password:
+          description: Dreeve 管理员账户密码。请使用至少 12 个字符。
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-etcvn-dreevevn-startvn-webvn-sh: |
+    #!/bin/sh
+    set -eu
+    export ADMIN_PASSWORD_HASH="$(php -r 'echo password_hash(getenv("ADMIN_PASSWORD"), PASSWORD_BCRYPT);')"
+    exec /usr/local/bin/docker-entrypoint.sh frankenphp run --config /etc/frankenphp/Caddyfile
+  vn-etcvn-dreevevn-startvn-daemonvn-sh: |
+    #!/bin/sh
+    set -eu
+    export ADMIN_PASSWORD_HASH="$(php -r 'echo password_hash(getenv("ADMIN_PASSWORD"), PASSWORD_BCRYPT);')"
+    exec /usr/local/bin/docker-entrypoint.sh bin/console app:daemon:run
+  vn-usrvn-localvn-etcvn-phpvn-confvn-dvn-memoryvn-limitvn-ini: |
+    memory_limit = 1024M
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: robiningelbrecht/dreeve:v5.9.4
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: "Live test: 500m throttled 89% of sampled CFS periods during cold start; 1 CPU passed with 5% throttling. Web and daemon used 82Mi and 37Mi, so 128Mi limits passed with zero restarts."
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: robiningelbrecht/dreeve:v5.9.4
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - exec /bin/sh /etc/dreeve/start-web.sh
+          env:
+            - name: APP_ENV
+              value: prod
+            - name: APP_DEBUG
+              value: '0'
+            - name: APP_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: APP_SECRET
+              value: ${{ defaults.app_secret }}
+            - name: IMPORT_MODE
+              value: files
+            - name: ADMIN_USERNAME
+              value: admin
+            - name: ADMIN_PASSWORD
+              value: ${{ inputs.admin_password }}
+            - name: TZ
+              value: Asia/Shanghai
+            - name: TRUSTED_PROXIES
+              value: private_ranges
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 12Mi
+            limits:
+              cpu: 1
+              memory: 128Mi
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-varvn-wwwvn-build
+              mountPath: /var/www/build
+            - name: vn-varvn-wwwvn-storagevn-database
+              mountPath: /var/www/storage/database
+            - name: vn-varvn-wwwvn-storagevn-files
+              mountPath: /var/www/storage/files
+            - name: vn-varvn-wwwvn-watch
+              mountPath: /var/www/watch
+            - name: vn-varvn-wwwvn-backups
+              mountPath: /var/www/backups
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/dreeve/start-web.sh
+              subPath: vn-etcvn-dreevevn-startvn-webvn-sh
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /usr/local/etc/php/conf.d/memory-limit.ini
+              subPath: vn-usrvn-localvn-etcvn-phpvn-confvn-dvn-memoryvn-limitvn-ini
+        - name: daemon
+          image: robiningelbrecht/dreeve:v5.9.4
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - exec /bin/sh /etc/dreeve/start-daemon.sh
+          env:
+            - name: APP_ENV
+              value: prod
+            - name: APP_DEBUG
+              value: '0'
+            - name: APP_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: APP_SECRET
+              value: ${{ defaults.app_secret }}
+            - name: IMPORT_MODE
+              value: files
+            - name: ADMIN_USERNAME
+              value: admin
+            - name: ADMIN_PASSWORD
+              value: ${{ inputs.admin_password }}
+            - name: TZ
+              value: Asia/Shanghai
+            - name: TRUSTED_PROXIES
+              value: private_ranges
+          resources:
+            requests:
+              cpu: 100m
+              memory: 12Mi
+            limits:
+              cpu: 1
+              memory: 128Mi
+          startupProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - test -f /var/www/storage/database/dreeve.db
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          volumeMounts:
+            - name: vn-varvn-wwwvn-build
+              mountPath: /var/www/build
+            - name: vn-varvn-wwwvn-storagevn-database
+              mountPath: /var/www/storage/database
+            - name: vn-varvn-wwwvn-storagevn-files
+              mountPath: /var/www/storage/files
+            - name: vn-varvn-wwwvn-watch
+              mountPath: /var/www/watch
+            - name: vn-varvn-wwwvn-backups
+              mountPath: /var/www/backups
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/dreeve/start-daemon.sh
+              subPath: vn-etcvn-dreevevn-startvn-daemonvn-sh
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /usr/local/etc/php/conf.d/memory-limit.ini
+              subPath: vn-usrvn-localvn-etcvn-phpvn-confvn-dvn-memoryvn-limitvn-ini
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-varvn-wwwvn-build
+        annotations:
+          path: /var/www/build
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+    - metadata:
+        name: vn-varvn-wwwvn-storagevn-database
+        annotations:
+          path: /var/www/storage/database
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+    - metadata:
+        name: vn-varvn-wwwvn-storagevn-files
+        annotations:
+          path: /var/www/storage/files
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+    - metadata:
+        name: vn-varvn-wwwvn-watch
+        annotations:
+          path: /var/www/watch
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+    - metadata:
+        name: vn-varvn-wwwvn-backups
+        annotations:
+          path: /var/www/backups
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/dreeve/logo.svg
+  name: Dreeve
+  type: link
