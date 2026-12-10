@@ -1,0 +1,786 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: puter
+spec:
+  title: Puter
+  url: https://puter.com
+  gitRepo: https://github.com/HeyPuter/puter
+  author: Sealos
+  description: A self-hosted internet computer with a desktop, file manager, apps, editors, and developer services.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/puter/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/puter/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/puter/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: puter-${{ random(8) }}
+    app_host:
+      type: string
+      value: puter-${{ random(8) }}
+    jwt_secret:
+      type: string
+      value: ${{ random(64) }}
+    url_signature_secret:
+      type: string
+      value: ${{ random(64) }}
+  inputs:
+    enable_s3_storage:
+      description: Store user files in a private Sealos object storage bucket. Disable to use the bundled local S3-compatible store.
+      type: boolean
+      required: false
+      default: 'true'
+    enable_mariadb:
+      description: Use a managed KubeBlocks MySQL database instead of the embedded SQLite database.
+      type: boolean
+      required: false
+      default: 'false'
+  i18n:
+    zh:
+      description: 可自托管的互联网桌面，提供文件管理、应用、编辑器与开发者服务。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/puter/README_zh.md
+      inputs:
+        enable_s3_storage:
+          description: 使用私有 Sealos 对象存储桶保存用户文件；关闭时使用内置的本地 S3 兼容存储。
+        enable_mariadb:
+          description: 使用 KubeBlocks 托管的 MySQL 数据库替代内置 SQLite 数据库。
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+${{ else() }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-storage-disabled
+  labels:
+    app: ${{ defaults.app_name }}-storage-disabled
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage-disabled
+data:
+  mode: local
+  s3-url: ''
+${{ endif() }}
+---
+${{ if(inputs.enable_mariadb === 'true') }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-mysql
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-mysql
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  finalizers:
+    - cluster.kubeblocks.io/finalizer
+  labels:
+    kb.io/database: mysql-8.4.2
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    clusterdefinition.kubeblocks.io/name: mysql
+    clusterversion.kubeblocks.io/name: mysql-8.4.2
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: mysql
+  clusterVersionRef: mysql-8.4.2
+  terminationPolicy: Delete
+  componentSpecs:
+    - name: mysql
+      componentDefRef: mysql
+      disableExporter: true
+      enabledLogs:
+        - error
+      replicas: 1
+      serviceAccountName: ${{ defaults.app_name }}-mysql
+      switchPolicy:
+        type: Noop
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+${{ endif() }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-optvn-putervn-initvn-initvn-js: |
+    const fs = require('node:fs');
+    const path = require('node:path');
+
+    const domain = process.env.PUTER_DOMAIN;
+    const s3Enabled = process.env.PUTER_S3_ENABLED === 'true';
+    const mysqlEnabled = process.env.PUTER_MYSQL_ENABLED === 'true';
+
+    const config = {
+      config_name: 'sealos',
+      env: 'prod',
+      port: 4100,
+      pub_port: 443,
+      protocol: 'https',
+      domain,
+      origin: `https://${domain}`,
+      api_base_url: `https://api-${domain}`,
+      static_hosting_domain: process.env.PUTER_STATIC_HOST,
+      static_hosting_domain_alt: process.env.PUTER_HOSTED_SITES_HOST,
+      private_app_hosting_domain: process.env.PUTER_APP_HOST,
+      private_app_hosting_domain_alt: process.env.PUTER_DEV_HOST,
+      allow_all_host_values: false,
+      allow_no_host_header: false,
+      no_browser_launch: true,
+      no_devwatch: true,
+      keep_alive_timeout: 920000,
+      jwt_secret_v2: process.env.PUTER_JWT_SECRET,
+      url_signature_secret: process.env.PUTER_URL_SIGNATURE_SECRET,
+      cookie_name: 'puter_auth_token',
+      min_pass_length: 8,
+      disable_user_signup: true,
+      allow_system_login: false,
+      strict_email_verification_required: false,
+      captcha: { enabled: false },
+      enable_public_folders: true,
+      is_storage_limited: false,
+      storage_capacity: 1073741824,
+      database: mysqlEnabled ? {
+        engine: 'mysql',
+        host: process.env.PUTER_DB_HOST,
+        port: Number(process.env.PUTER_DB_PORT || 3306),
+        user: process.env.PUTER_DB_USER,
+        password: process.env.PUTER_DB_PASSWORD,
+        database: 'puter',
+        migrationPaths: ['/opt/puter/dist/src/backend/clients/database/migrations/mysql'],
+      } : {
+        engine: 'sqlite',
+        path: '/var/puter/puter-database.sqlite',
+      },
+      redis: { useMock: true },
+      dynamo: {
+        endpoint: 'http://127.0.0.1:8000',
+        bootstrapTables: true,
+        aws: {
+          access_key: 'fake',
+          secret_key: 'fake',
+          region: 'us-east-1',
+        },
+      },
+      s3: s3Enabled ? {
+        s3Config: {
+          endpoint: `https://${process.env.BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT}`,
+          publicEndpoint: `https://${process.env.BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT}`,
+          accessKeyId: process.env.S3_ACCESS_KEY_ID,
+          secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+          region: 'us-east-1',
+          forcePathStyle: true,
+        },
+      } : {
+        localConfig: {
+          inMemory: false,
+          host: '0.0.0.0',
+          port: 4566,
+          dataDir: '/var/puter/fauxqs-data',
+          s3StorageDir: '/var/puter/fauxqs-s3-data',
+        },
+      },
+      s3_bucket: s3Enabled ? process.env.S3_BUCKET : 'puter-local',
+      s3_region: 'us-east-1',
+      region: 'us-east-1',
+      providers: {
+        ollama: { enabled: false },
+      },
+      meteringEnforcement: {
+        subscriptions: false,
+      },
+      trust_proxy: 1,
+    };
+
+    fs.mkdirSync(path.dirname(process.env.PUTER_CONFIG_PATH), { recursive: true });
+    fs.mkdirSync('/var/puter/dynamo-data', { recursive: true });
+    fs.writeFileSync(process.env.PUTER_CONFIG_PATH, JSON.stringify(config, null, 2));
+    console.log(`[config-init] wrote ${process.env.PUTER_CONFIG_PATH}`);
+  vn-etcvn-nginxvn-templatesvn-defaultvn-confvn-template: |
+    server {
+      listen 8080;
+      server_name _;
+
+      client_max_body_size 32m;
+
+      location / {
+        set $puter_upstream_host $host;
+        if ($host ~* ^api-) {
+          set $puter_upstream_host "api.${PUTER_CANONICAL_DOMAIN}";
+        }
+
+        proxy_pass http://127.0.0.1:4100;
+        proxy_http_version 1.1;
+        proxy_set_header Host $puter_upstream_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $http_connection;
+        proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+        proxy_buffering off;
+      }
+    }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/heyputer/puter@sha256:d2a07523e44421dae9d5de9e6a3f955456d2c1e9eaf769f053eecdcde1557628
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  serviceName: ${{ defaults.app_name }}
+  replicas: 1
+  revisionHistoryLimit: 1
+  minReadySeconds: 10
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        ${{ if(inputs.enable_mariadb === 'true') }}
+        - name: wait-for-mysql
+          image: public.ecr.aws/docker/library/mysql:8.4.2
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -ec
+          args:
+            - |
+              for i in $(seq 1 150); do
+                if mysqladmin ping -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --silent; then
+                  break
+                fi
+                sleep 2
+              done
+              mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" \
+                -e 'CREATE DATABASE IF NOT EXISTS puter CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;'
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+        ${{ endif() }}
+        - name: write-config
+          image: ghcr.io/heyputer/puter@sha256:d2a07523e44421dae9d5de9e6a3f955456d2c1e9eaf769f053eecdcde1557628
+          imagePullPolicy: IfNotPresent
+          command:
+            - node
+            - /opt/puter-init/init.js
+          env:
+            - name: PUTER_CONFIG_PATH
+              value: /var/puter/config/config.json
+            - name: PUTER_DOMAIN
+              value: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: PUTER_STATIC_HOST
+              value: site-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: PUTER_HOSTED_SITES_HOST
+              value: host-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: PUTER_APP_HOST
+              value: app-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: PUTER_DEV_HOST
+              value: dev-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: PUTER_JWT_SECRET
+              value: ${{ defaults.jwt_secret }}
+            - name: PUTER_URL_SIGNATURE_SECRET
+              value: ${{ defaults.url_signature_secret }}
+            - name: PUTER_S3_ENABLED
+              value: '${{ inputs.enable_s3_storage }}'
+            - name: PUTER_MYSQL_ENABLED
+              value: '${{ inputs.enable_mariadb }}'
+            ${{ if(inputs.enable_mariadb === 'true') }}
+            - name: PUTER_DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: host
+            - name: PUTER_DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: port
+            - name: PUTER_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: username
+            - name: PUTER_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: password
+            ${{ endif() }}
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            ${{ else() }}
+            - name: PUTER_S3_MODE
+              valueFrom:
+                configMapKeyRef:
+                  name: ${{ defaults.app_name }}-storage-disabled
+                  key: mode
+            ${{ endif() }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/puter-init/init.js
+              subPath: vn-optvn-putervn-initvn-initvn-js
+              readOnly: true
+            - name: vn-varvn-puter
+              mountPath: /var/puter
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+        - name: dynamo
+          image: amazon/dynamodb-local:3.3.2@sha256:bc216b4351fab2299ed73511118405721ecc6e26d9a231344b08dc3e8bdddcaf
+          imagePullPolicy: IfNotPresent
+          restartPolicy: Always
+          workingDir: /home/dynamodblocal
+          command:
+            - java
+            - -jar
+            - DynamoDBLocal.jar
+            - -sharedDb
+            - -dbPath
+            - /var/puter/dynamo-data
+          ports:
+            - name: dynamo
+              containerPort: 8000
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 51Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          startupProbe:
+            tcpSocket:
+              port: dynamo
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: dynamo
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: dynamo
+            periodSeconds: 30
+            timeoutSeconds: 2
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-varvn-puter
+              mountPath: /var/puter
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/heyputer/puter@sha256:d2a07523e44421dae9d5de9e6a3f955456d2c1e9eaf769f053eecdcde1557628
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PUTER_CONFIG_PATH
+              value: /var/puter/config/config.json
+            - name: PUID
+              value: '1000'
+            - name: PGID
+              value: '1000'
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 4100
+              protocol: TCP
+            - name: local-s3
+              containerPort: 4566
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 102Mi
+            limits:
+              cpu: 1
+              memory: 1024Mi
+          startupProbe:
+            httpGet:
+              path: /test
+              port: http
+              scheme: HTTP
+              httpHeaders:
+                - name: Host
+                  value: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 120
+          readinessProbe:
+            httpGet:
+              path: /test
+              port: http
+              scheme: HTTP
+              httpHeaders:
+                - name: Host
+                  value: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /test
+              port: http
+              scheme: HTTP
+              httpHeaders:
+                - name: Host
+                  value: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: vn-varvn-puter
+              mountPath: /var/puter
+        - name: proxy
+          image: nginxinc/nginx-unprivileged:1.29.8-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PUTER_CANONICAL_DOMAIN
+              value: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+          ports:
+            - name: proxy
+              containerPort: 8080
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 101
+            runAsGroup: 101
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          startupProbe:
+            tcpSocket:
+              port: proxy
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket:
+              port: proxy
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: proxy
+            periodSeconds: 30
+            timeoutSeconds: 2
+            failureThreshold: 3
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/nginx/templates/default.conf.template
+              subPath: vn-etcvn-nginxvn-templatesvn-defaultvn-confvn-template
+              readOnly: true
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-varvn-puter
+        annotations:
+          path: /var/puter
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: proxy
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-http-version: '1.1'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+    - host: api-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+    - host: site-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+    - host: host-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+    - host: app-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+    - host: dev-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+        - api-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+        - site-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+        - host-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+        - app-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+        - dev-${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/puter/logo.png
+  name: Puter
+  type: link
