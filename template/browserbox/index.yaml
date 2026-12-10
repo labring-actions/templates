@@ -1,0 +1,418 @@
+---
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: browserbox
+spec:
+  title: BrowserBox
+  url: https://browserbox.io
+  gitRepo: https://github.com/BrowserBox/BrowserBox
+  author: DOSAYGO
+  description: 'Self-hosted remote browser isolation streaming Chromium, audio, document previews, and DevTools over HTTPS. Commercial BYOL (requires license key).'
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/browserbox/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/browserbox/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/browserbox/website-screenshot.webp
+  templateType: inline
+  locale: en
+  i18n:
+    zh:
+      title: BrowserBox
+      description: '自托管远程浏览器隔离平台，通过 HTTPS 串流 Chromium、音频、文档预览与 DevTools。商业 BYOL 软件（需自备许可证密钥）。'
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/browserbox/README_zh.md
+      inputs:
+        license_key:
+          description: 商业 BrowserBox 许可证密钥（BYOL；可在 https://browserbox.io 获取商业许可证或 7 天评估密钥）。
+        accept_agreement:
+          description: 请在阅读并同意 DOSAYGO 条款（https://dosaygo.com/terms.txt）与 BrowserBox 许可证（https://github.com/BrowserBox/BrowserBox/blob/main/LICENSE.md）后设为 true；为 false 时容器将以退出码 2 退出。
+        login_token:
+          description: 可选的 32 至 128 位十六进制登录令牌；留空则在首次启动时自动生成于 /home/bbuser/.config/dosaygo/bbpro/login.link。
+        volume_size:
+          description: 挂载到 /home/bbuser 的持久存储大小（GiB，默认 10）。
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: browserbox-${{ random(8) }}
+    app_host:
+      type: string
+      value: browserbox-${{ random(8) }}
+  inputs:
+    license_key:
+      description: "Commercial BrowserBox license key (BYOL; obtain a license or 7-day evaluation at https://browserbox.io)."
+      type: string
+      default: ""
+      required: true
+    accept_agreement:
+      description: "Set to true after reviewing and accepting DOSAYGO Terms (https://dosaygo.com/terms.txt) and BrowserBox License (https://github.com/BrowserBox/BrowserBox/blob/main/LICENSE.md). Container exits with code 2 while false."
+      type: string
+      default: "false"
+      required: true
+    login_token:
+      description: "Optional 32 to 128 hex character login token. Leave empty to auto-generate a login link in /home/bbuser/.config/dosaygo/bbpro/login.link."
+      type: string
+      default: ""
+      required: false
+    volume_size:
+      description: "Persistent storage size in GiB for /home/bbuser (default 10)."
+      type: string
+      default: "10"
+      required: false
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+type: Opaque
+stringData:
+  license.key: ${{ inputs.license_key }}
+  login-token: ${{ inputs.login_token }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/browserbox/browserbox:21.1.1@sha256:b587f49e48d33f01d5a97f1a87fd2342eb6dfa4186dd20cb886b6d8bee08677f
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  serviceName: ${{ defaults.app_name }}
+  replicas: 1
+  revisionHistoryLimit: 1
+  minReadySeconds: 10
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      terminationGracePeriodSeconds: 300
+      automountServiceAccountToken: false
+      initContainers:
+        - name: seed-home
+          image: ghcr.io/browserbox/browserbox:21.1.1@sha256:b587f49e48d33f01d5a97f1a87fd2342eb6dfa4186dd20cb886b6d8bee08677f
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/bash
+            - -euo
+            - pipefail
+            - -c
+            - |
+              if [ ! -e /mnt/home/.config/dosaygo/bbpro/chai ]; then
+                cp -a /home/bbuser/. /mnt/home/
+                chown -R 1000:1000 /mnt/home
+              fi
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-homevn-bbuser
+              mountPath: /mnt/home
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/browserbox/browserbox:21.1.1@sha256:b587f49e48d33f01d5a97f1a87fd2342eb6dfa4186dd20cb886b6d8bee08677f
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: PORT
+              value: '8080'
+            - name: BBX_TLS_MODE
+              value: external
+            - name: BBX_SUDOLESS
+              value: 'true'
+            - name: BBX_TEST_AGREEMENT
+              value: ${{ inputs.accept_agreement }}
+            - name: BBX_SERVICE_HOSTS
+              value: '{"main":"${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}","audio":"${{ defaults.app_host }}-audio.${{ SEALOS_CLOUD_DOMAIN }}","docs":"${{ defaults.app_host }}-docs.${{ SEALOS_CLOUD_DOMAIN }}","devtools":"${{ defaults.app_host }}-devtools.${{ SEALOS_CLOUD_DOMAIN }}"}'
+            - name: LICENSE_KEY_FILE
+              value: /run/browserbox-secrets/license.key
+            - name: LOGIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}
+                  key: login-token
+                  optional: true
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
+            limits:
+              cpu: 2000m
+              memory: 4Gi
+          startupProbe:
+            exec:
+              command:
+                - /usr/sbin/runuser
+                - -u
+                - bbuser
+                - --
+                - /usr/local/bin/bbx-container-health
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 18
+          readinessProbe:
+            exec:
+              command:
+                - /usr/sbin/runuser
+                - -u
+                - bbuser
+                - --
+                - /usr/local/bin/bbx-container-health
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - /usr/sbin/runuser
+                - -u
+                - bbuser
+                - --
+                - /usr/local/bin/bbx-container-health
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-homevn-bbuser
+              mountPath: /home/bbuser
+            - name: browserbox-secret
+              mountPath: /run/browserbox-secrets
+              readOnly: true
+      volumes:
+        - name: browserbox-secret
+          secret:
+            secretName: ${{ defaults.app_name }}
+            defaultMode: 0400
+            items:
+              - key: license.key
+                path: license.key
+  volumeClaimTemplates:
+    - metadata:
+        annotations:
+          path: /home/bbuser
+          value: '10'
+        name: vn-homevn-bbuser
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: ${{ inputs.volume_size }}Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 100m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8080
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-audio
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}-audio
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 100m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}-audio.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8080
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}-audio.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-docs
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}-docs
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 100m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}-docs.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8080
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}-docs.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-devtools
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}-devtools
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 100m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}-devtools.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8080
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}-devtools.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/browserbox/logo.png
+  name: BrowserBox
+  type: link
