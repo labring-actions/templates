@@ -8,7 +8,7 @@ BrowserBox is commercial remote browser isolation software that runs Chromium in
 
 BrowserBox keeps untrusted browsing sessions, extensions, downloads, and DevTools off endpoint laptops by executing Chromium in an isolated remote Pod. One internal Nginx listener on port `8080` dispatches traffic across four isolated HTTPS sub-origins (`main`, `audio`, `docs`, and `devtools`) so document rendering and remote DevTools stay separated from the main viewer origin.
 
-BrowserBox is commercial BYOL software, not an unrestricted open-source freeware image. You supply a commercial license key or 7-day evaluation key from [BrowserBox](https://browserbox.io/go/cat-sealos?to=evaluate) and explicitly set `accept_agreement` to `"true"` after reading the DOSAYGO Terms and BrowserBox License. While `accept_agreement` remains `"false"`, the container fails closed and exits with code `2`.
+BrowserBox is commercial BYOL software, not an unrestricted open-source freeware image. You supply a commercial license key or 7-day evaluation key from [BrowserBox](https://browserbox.io/go/cat-sealos?to=truenas) and explicitly set `accept_agreement` to `"true"` after reading the DOSAYGO Terms and BrowserBox License. While `accept_agreement` remains `"false"`, the container fails closed and exits with code `2`.
 
 This template creates a Secret for your license key and optional login token, a single-replica StatefulSet with a persistent `/home/bbuser` volume (`10Gi` default), a ClusterIP Service, four HTTPS Ingress rules for the four required origins, and a Sealos App entry.
 
@@ -25,7 +25,7 @@ BrowserBox runs self-contained inside its pinned container image with no externa
 
 ### Deployment Dependencies
 
-- [BrowserBox official website](https://browserbox.io/go/cat-sealos?to=evaluate) - Product overview, commercial licensing, and 7-day evaluation keys
+- [BrowserBox official website](https://browserbox.io/go/cat-sealos?to=truenas) - Product overview, commercial licensing, and 7-day evaluation keys
 - [BrowserBox GitHub repository](https://github.com/BrowserBox/BrowserBox) - Public repository, release notes, and documentation
 - [BrowserBox License](https://github.com/BrowserBox/BrowserBox/blob/main/LICENSE.md) - Commercial software license terms
 - [DOSAYGO Terms of Service](https://dosaygo.com/terms.txt) - Platform and evaluation terms required before setting `accept_agreement` to `"true"`
@@ -101,7 +101,7 @@ Review https://dosaygo.com/terms.txt and https://github.com/BrowserBox/BrowserBo
 
 ### License Certification or Regional Screening Failure
 
-Check the Pod logs in Sealos Canvas for license validation messages. Ensure `license.key` in the `${{ defaults.app_name }}` Secret contains an active 8-group (`XXXX-XXXX-...`) license or 7-day evaluation key from https://browserbox.io/go/cat-sealos?to=evaluate with no trailing whitespace. Note that commercial license certification enforces US embargo/sanctions screening; deploy on an eligible global Sealos region (`os.sealos.io`).
+Check the Pod logs in Sealos Canvas for license validation messages. Ensure `license.key` in the `${{ defaults.app_name }}` Secret contains an active 8-group (`XXXX-XXXX-...`) license or 7-day evaluation key from https://browserbox.io/go/cat-sealos?to=truenas with no trailing whitespace. Note that commercial license certification enforces US embargo/sanctions screening; deploy on an eligible global Sealos region (`os.sealos.io`).
 
 ### HTTP 421 Misdirected Request or Missing Audio/Docs Frames
 
@@ -109,7 +109,7 @@ BrowserBox's internal Nginx listener rejects unrecognized `Host` headers with HT
 
 ### Getting Help
 
-- [BrowserBox Licensing and Evaluation](https://browserbox.io/go/cat-sealos?to=evaluate)
+- [BrowserBox Licensing and Evaluation](https://browserbox.io/go/cat-sealos?to=truenas)
 - [BrowserBox GitHub Issues](https://github.com/BrowserBox/BrowserBox/issues)
 - [Sealos Documentation](https://sealos.io/docs)
 

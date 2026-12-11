@@ -8,7 +8,7 @@ BrowserBox 是一款商业远程浏览器隔离软件，在容器内运行 Chrom
 
 BrowserBox 将不受信任的网页浏览、扩展、下载与 DevTools 隔离在远程 Pod 中执行，避免终端设备直接接触外部网页代码。容器内部 Nginx 监听端口 `8080`，按四个独立的 HTTPS 来源域名（`main`、`audio`、`docs`、`devtools`）分发流量，使文档预览与远程调试和主界面保持隔离。
 
-BrowserBox 属于商业 BYOL 软件，并非无限制的开源免费镜像。部署前需从 [BrowserBox](https://browserbox.io/go/cat-sealos?to=evaluate) 获取商业许可证密钥或 7 天评估密钥，并在阅读 DOSAYGO 条款与 BrowserBox 许可证后将 `accept_agreement` 显式设为 `"true"`；若保持 `"false"`，容器会以退出码 `2` 安全退出。
+BrowserBox 属于商业 BYOL 软件，并非无限制的开源免费镜像。部署前需从 [BrowserBox](https://browserbox.io/go/cat-sealos?to=truenas) 获取商业许可证密钥或 7 天评估密钥，并在阅读 DOSAYGO 条款与 BrowserBox 许可证后将 `accept_agreement` 显式设为 `"true"`；若保持 `"false"`，容器会以退出码 `2` 安全退出。
 
 本模板会创建保存许可证密钥与可选登录令牌的 Secret、挂载 `/home/bbuser` 持久卷（默认 `10Gi`）的单副本 StatefulSet、ClusterIP Service、对应四个来源域名的 HTTPS Ingress 以及 Sealos App 桌面入口。
 
@@ -25,7 +25,7 @@ BrowserBox 容器镜像自带运行所需的完整组件，无需额外数据库
 
 ### 部署依赖
 
-- [BrowserBox 官方网站](https://browserbox.io/go/cat-sealos?to=evaluate) - 产品说明、商业授权与 7 天评估申请
+- [BrowserBox 官方网站](https://browserbox.io/go/cat-sealos?to=truenas) - 产品说明、商业授权与 7 天评估申请
 - [BrowserBox GitHub 仓库](https://github.com/BrowserBox/BrowserBox) - 公开仓库、发行说明与文档
 - [BrowserBox 许可证](https://github.com/BrowserBox/BrowserBox/blob/main/LICENSE.md) - 商业软件许可条款
 - [DOSAYGO 服务条款](https://dosaygo.com/terms.txt) - 启用 `accept_agreement="true"` 前需阅读并同意的条款
@@ -101,7 +101,7 @@ BrowserBox 要求用户显式同意条款后才能运行。当 `accept_agreement
 
 ### 许可证校验或地区合规筛查失败
 
-在 Sealos Canvas 中查看容器日志。确认 `${{ defaults.app_name }}` Secret 中的 `license.key` 为 https://browserbox.io/go/cat-sealos?to=evaluate 提供的有效 8 组字符密钥且不含多余换行或空格；同时需注意商业许可证校验受出口与合规筛查限制，请使用受支持的全球区域集群（如 `os.sealos.io`）。
+在 Sealos Canvas 中查看容器日志。确认 `${{ defaults.app_name }}` Secret 中的 `license.key` 为 https://browserbox.io/go/cat-sealos?to=truenas 提供的有效 8 组字符密钥且不含多余换行或空格；同时需注意商业许可证校验受出口与合规筛查限制，请使用受支持的全球区域集群（如 `os.sealos.io`）。
 
 ### 页面返回 HTTP 421 或音频/文档子页面无法加载
 
@@ -109,7 +109,7 @@ BrowserBox 内部 Nginx 会拒绝未列入 `BBX_SERVICE_HOSTS` 的 `Host` 请求
 
 ### 获取帮助
 
-- [BrowserBox 官网与评估申请](https://browserbox.io/go/cat-sealos?to=evaluate)
+- [BrowserBox 官网与评估申请](https://browserbox.io/go/cat-sealos?to=truenas)
 - [BrowserBox GitHub 问题跟踪](https://github.com/BrowserBox/BrowserBox/issues)
 - [Sealos 文档](https://sealos.io/docs)
 
