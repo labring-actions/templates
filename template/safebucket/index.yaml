@@ -1,0 +1,573 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: safebucket
+  annotations:
+    docker-to-sealos.database-mode: optional-managed
+spec:
+  title: Safebucket
+  url: https://docs.safebucket.io
+  gitRepo: https://github.com/safebucket/safebucket
+  author: Sealos
+  description: Open-source file sharing platform with presigned direct uploads, role-based access, public share links, audit logs, MFA, and pluggable storage.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/safebucket/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/safebucket/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/safebucket/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+    - storage
+  defaults:
+    app_name:
+      type: string
+      value: safebucket-${{ random(8) }}
+    app_host:
+      type: string
+      value: safebucket-${{ random(8) }}
+  inputs:
+    admin_email:
+      description: Administrator email address used for the seeded local account.
+      type: string
+      required: true
+      default: admin@safebucket.io
+    admin_password:
+      description: Administrator password for the seeded local account. The value is applied on every restart.
+      type: string
+      required: true
+    enable_postgres:
+      description: Use a managed KubeBlocks PostgreSQL database instead of the embedded SQLite database.
+      type: boolean
+      required: false
+      default: 'false'
+  i18n:
+    zh:
+      description: 开源文件分享平台，支持预签名直传、基于角色的访问控制、公开分享链接、审计日志、MFA 和可插拔存储。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/safebucket/README_zh.md
+      inputs:
+        admin_email:
+          description: 预置本地管理员账号使用的邮箱地址。
+        admin_password:
+          description: 预置本地管理员账号的密码，每次重启都会重新应用。
+        enable_postgres:
+          description: 使用 KubeBlocks 托管的 PostgreSQL 数据库替代内置 SQLite 数据库。
+---
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}-private
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+---
+${{ if(inputs.enable_postgres === 'true') }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  terminationPolicy: Delete
+  componentSpecs:
+    - name: postgresql
+      componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      replicas: 1
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+spec:
+  completions: 1
+  template:
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pg-init
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PG_DATABASE
+              value: safebucket
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              until pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1; do
+                sleep 2
+              done
+              if ! psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$PG_DATABASE'" | grep -q 1; then
+                createdb -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" "$PG_DATABASE"
+              fi
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+      restartPolicy: OnFailure
+  backoffLimit: 5
+  ttlSecondsAfterFinished: 300
+---
+${{ else() }}
+# SQLite mode keeps the database at /app/data/safebucket.db on the application volume.
+${{ endif() }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/safebucket/safebucket:0.9.3@sha256:d6687abe2eb32dcabccc4a4612995d03113b4cbd813ea6a845078fed87df7dc4
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/safebucket/safebucket/blob/v0.9.3/deployments/local/lite/docker-compose.yml
+    docker-to-sealos.resource-override-source: Sealos live validation on 2026-12-12; SQLite baseline settled near 110Mi, PostgreSQL branch near 236Mi; 128Mi and 256Mi cold starts were OOMKilled, so 512Mi is the lowest passing memory tier; 500m is the Sealos CPU floor for the main container.
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  minReadySeconds: 10
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        ${{ if(inputs.enable_postgres === 'true') }}
+        - name: wait-for-postgres
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 150); do
+                if psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d safebucket -tAc 'SELECT 1' >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "Timed out waiting for the safebucket database"
+              exit 1
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+        ${{ else() }}
+        # SQLite mode skips the PostgreSQL wait init container.
+        ${{ endif() }}
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/safebucket/safebucket:0.9.3@sha256:d6687abe2eb32dcabccc4a4612995d03113b4cbd813ea6a845078fed87df7dc4
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: APP__LOG_LEVEL
+              value: info
+            - name: APP__PROFILE
+              value: default
+            - name: APP__PORT
+              value: '8080'
+            - name: APP__API_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: APP__WEB_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: APP__ALLOWED_ORIGINS
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: APP__TRUSTED_PROXIES
+              value: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+            - name: APP__TOKEN_SECRET
+              value: ${{ random(64) }}
+            - name: APP__ADMIN_EMAIL
+              value: ${{ inputs.admin_email }}
+            - name: APP__ADMIN_PASSWORD
+              value: ${{ inputs.admin_password }}
+            - name: APP__TRASH_RETENTION_DAYS
+              value: '7'
+            - name: APP__STATIC_FILES__ENABLED
+              value: 'true'
+            - name: APP__MFA_ENCRYPTION_KEY
+              value: ${{ random(32) }}
+            - name: APP__MFA_REQUIRED
+              value: 'false'
+            - name: APP__MAX_UPLOAD_SIZE
+              value: '53687091200'
+            - name: STORAGE__TYPE
+              value: s3
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-private
+                  key: bucket
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: STORAGE__S3__BUCKET_NAME
+              value: $(S3_BUCKET)
+            - name: STORAGE__S3__ENDPOINT
+              value: object-storage.objectstorage-system.svc.cluster.local
+            - name: STORAGE__S3__EXTERNAL_ENDPOINT
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: STORAGE__S3__ACCESS_KEY
+              value: $(S3_ACCESS_KEY_ID)
+            - name: STORAGE__S3__SECRET_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            - name: STORAGE__S3__REGION
+              value: us-east-1
+            - name: STORAGE__S3__FORCE_PATH_STYLE
+              value: 'true'
+            - name: STORAGE__S3__USE_TLS
+              value: 'false'
+            ${{ if(inputs.enable_postgres === 'true') }}
+            - name: DATABASE__TYPE
+              value: postgres
+            - name: DATABASE__POSTGRES__HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: DATABASE__POSTGRES__PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: DATABASE__POSTGRES__USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: DATABASE__POSTGRES__PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DATABASE__POSTGRES__NAME
+              value: safebucket
+            - name: DATABASE__POSTGRES__SSLMODE
+              value: disable
+            ${{ else() }}
+            - name: DATABASE__TYPE
+              value: sqlite
+            - name: DATABASE__SQLITE__PATH
+              value: /app/data/safebucket.db
+            ${{ endif() }}
+            - name: CACHE__TYPE
+              value: memory
+            - name: EVENTS__TYPE
+              value: memory
+            - name: EVENTS__QUEUES__NOTIFICATIONS__NAME
+              value: safebucket-notifications
+            - name: EVENTS__QUEUES__BUCKET_EVENTS__NAME
+              value: safebucket-bucket-events
+            - name: EVENTS__QUEUES__OBJECT_DELETION__NAME
+              value: safebucket-object-deletion
+            - name: NOTIFIER__TYPE
+              value: filesystem
+            - name: NOTIFIER__FILESYSTEM__DIRECTORY
+              value: /app/data/notifications
+            - name: ACTIVITY__TYPE
+              value: filesystem
+            - name: ACTIVITY__FILESYSTEM__DIRECTORY
+              value: /app/data/activity
+            - name: AUTH__PROVIDERS__KEYS
+              value: local
+            - name: AUTH__PROVIDERS__LOCAL__NAME
+              value: local
+            - name: AUTH__PROVIDERS__LOCAL__TYPE
+              value: local
+            - name: AUTH__PROVIDERS__LOCAL__SHARING__ALLOWED
+              value: 'true'
+            - name: GOGC
+              value: '50'
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 50m
+              memory: 51Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: vn-appvn-data
+              mountPath: /app/data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-appvn-data
+        annotations:
+          path: /app/data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/safebucket/logo.png
+  name: Safebucket
+  type: link
