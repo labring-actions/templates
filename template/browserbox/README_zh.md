@@ -25,7 +25,7 @@ BrowserBox 容器镜像自带运行所需的完整组件，无需额外数据库
 
 ### 部署依赖
 
-- [BrowserBox 官方网站](https://browserbox.io/go/cat-sealos?to=truenas) - 产品说明、商业授权与 7 天评估申请
+- [BrowserBox 官方网站](https://browserbox.io) - 产品说明、商业授权与 7 天评估申请
 - [BrowserBox GitHub 仓库](https://github.com/BrowserBox/BrowserBox) - 公开仓库、发行说明与文档
 - [BrowserBox 许可证](https://github.com/BrowserBox/BrowserBox/blob/main/LICENSE.md) - 商业软件许可条款
 - [DOSAYGO 服务条款](https://dosaygo.com/terms.txt) - 启用 `accept_agreement="true"` 前需阅读并同意的条款

@@ -25,7 +25,7 @@ BrowserBox runs self-contained inside its pinned container image with no externa
 
 ### Deployment Dependencies
 
-- [BrowserBox official website](https://browserbox.io/go/cat-sealos?to=truenas) - Product overview, commercial licensing, and 7-day evaluation keys
+- [BrowserBox official website](https://browserbox.io) - Product overview, commercial licensing, and 7-day evaluation keys
 - [BrowserBox GitHub repository](https://github.com/BrowserBox/BrowserBox) - Public repository, release notes, and documentation
 - [BrowserBox License](https://github.com/BrowserBox/BrowserBox/blob/main/LICENSE.md) - Commercial software license terms
 - [DOSAYGO Terms of Service](https://dosaygo.com/terms.txt) - Platform and evaluation terms required before setting `accept_agreement` to `"true"`
