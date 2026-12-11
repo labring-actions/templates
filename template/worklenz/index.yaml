@@ -1,0 +1,2189 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: worklenz
+spec:
+  title: Worklenz
+  url: https://worklenz.com
+  gitRepo: https://github.com/Worklenz/worklenz
+  author: Sealos
+  description: Open-source project management platform with projects, tasks, time tracking, reporting, and client collaboration.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/worklenz/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/worklenz/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/worklenz/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: worklenz-${{ random(8) }}
+    app_host:
+      type: string
+      value: worklenz-${{ random(8) }}
+    client_portal_host:
+      type: string
+      value: worklenz-client-${{ random(8) }}
+    s3_host:
+      type: string
+      value: worklenz-s3-${{ random(8) }}
+    session_secret:
+      type: string
+      value: ${{ random(64) }}
+    cookie_secret:
+      type: string
+      value: ${{ random(64) }}
+    jwt_secret:
+      type: string
+      value: ${{ random(64) }}
+    s3_access_key:
+      type: string
+      value: worklenz
+    s3_secret_key:
+      type: string
+      value: ${{ random(48) }}
+  inputs:
+    enable_s3_storage:
+      description: Store uploads in a private Sealos ObjectStorageBucket. Clear uses the bundled SeaweedFS service with a 1Gi persistent volume.
+      type: boolean
+      default: 'false'
+      required: false
+    enable_smtp:
+      description: Enable SMTP for invitations, password resets, and Client Portal email codes.
+      type: boolean
+      default: 'false'
+      required: false
+    smtp_host:
+      description: SMTP server host.
+      type: string
+      default: ''
+      required: true
+      if: inputs.enable_smtp === 'true'
+    smtp_port:
+      description: SMTP server port.
+      type: string
+      default: '587'
+      required: false
+      if: inputs.enable_smtp === 'true'
+    smtp_secure:
+      description: Use TLS from the first SMTP connection, usually for port 465.
+      type: boolean
+      default: 'false'
+      required: false
+      if: inputs.enable_smtp === 'true'
+    smtp_from:
+      description: Sender name and address used in outgoing email.
+      type: string
+      default: ''
+      required: true
+      if: inputs.enable_smtp === 'true'
+    smtp_user:
+      description: SMTP username.
+      type: string
+      default: ''
+      required: true
+      if: inputs.enable_smtp === 'true'
+    smtp_password:
+      description: SMTP password.
+      type: string
+      default: ''
+      required: true
+      if: inputs.enable_smtp === 'true'
+  i18n:
+    zh:
+      description: 开源项目管理平台，支持项目、任务、工时、报表和客户协作。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/worklenz/README_zh.md
+      inputs:
+        enable_s3_storage:
+          description: 将上传文件存入私有的 Sealos 对象存储桶。关闭时使用项目内置的 SeaweedFS 服务和 1Gi 持久化存储。
+        enable_smtp:
+          description: 启用 SMTP 以发送邀请、密码重置邮件和客户门户登录验证码。
+        smtp_host:
+          description: SMTP 服务器地址。
+        smtp_port:
+          description: SMTP 服务器端口。
+        smtp_secure:
+          description: 从建立连接起启用 TLS，通常用于 465 端口。
+        smtp_from:
+          description: 外发邮件使用的发件人名称和地址。
+        smtp_user:
+          description: SMTP 用户名。
+        smtp_password:
+          description: SMTP 密码。
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+---
+${{ else() }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-storage-mode
+  labels:
+    app: ${{ defaults.app_name }}-storage-mode
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage-mode
+data:
+  storage_mode: local
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-seaweedfs
+  annotations:
+    originImageName: chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/Worklenz/worklenz/blob/v3.4.6/docker-compose.yml
+    docker-to-sealos.resource-override-source: Tested on Sealos with attachment upload and download through presigned URLs.
+  labels:
+    app: ${{ defaults.app_name }}-seaweedfs
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-seaweedfs
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-seaweedfs
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-seaweedfs
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-seaweedfs
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        fsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}-seaweedfs
+          image: chrislusf/seaweedfs:4.41@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/bin/weed
+          args:
+            - mini
+            - -dir=/data
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              value: ${{ defaults.s3_access_key }}
+            - name: AWS_SECRET_ACCESS_KEY
+              value: ${{ defaults.s3_secret_key }}
+            - name: S3_BUCKET
+              value: worklenz-bucket
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: s3
+              containerPort: 8333
+              protocol: TCP
+          startupProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - wget -q --spider http://127.0.0.1:9333/cluster/status
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - wget -q --spider http://127.0.0.1:9333/cluster/status
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - wget -q --spider http://127.0.0.1:9333/cluster/status
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-seaweedfs
+  labels:
+    app: ${{ defaults.app_name }}-seaweedfs
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-seaweedfs
+spec:
+  selector:
+    app: ${{ defaults.app_name }}-seaweedfs
+  ports:
+    - name: s3
+      port: 8333
+      targetPort: s3
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-seaweedfs
+  labels:
+    app: ${{ defaults.app_name }}-seaweedfs
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-seaweedfs
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.s3_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.s3_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-seaweedfs
+                port:
+                  number: 8333
+  tls:
+    - hosts:
+        - ${{ defaults.s3_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-seaweedfs-init
+  labels:
+    app: ${{ defaults.app_name }}-seaweedfs-init
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-seaweedfs-init
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-seaweedfs-init
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      containers:
+        - name: seaweedfs-init
+          image: amazon/aws-cli:2.27.49
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export HOME=/tmp
+              for _ in $(seq 1 150); do
+                if aws --endpoint-url "$S3_ENDPOINT" s3api head-bucket --bucket "$S3_BUCKET" >/dev/null 2>&1; then
+                  exit 0
+                fi
+                if aws --endpoint-url "$S3_ENDPOINT" s3api create-bucket --bucket "$S3_BUCKET" >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "SeaweedFS bucket initialization failed" >&2
+              exit 1
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              value: ${{ defaults.s3_access_key }}
+            - name: AWS_SECRET_ACCESS_KEY
+              value: ${{ defaults.s3_secret_key }}
+            - name: AWS_DEFAULT_REGION
+              value: us-east-1
+            - name: S3_BUCKET
+              value: worklenz-bucket
+            - name: S3_ENDPOINT
+              value: http://${{ defaults.app_name }}-seaweedfs:8333
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+${{ endif() }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  finalizers:
+    - cluster.kubeblocks.io/finalizer
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    kb.io/database: postgresql-16.4.0
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  componentSpecs:
+    - componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      name: postgresql
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+  terminationPolicy: Delete
+  tolerations: []
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-db-bootstrap
+  labels:
+    app: ${{ defaults.app_name }}-db-bootstrap
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-db-bootstrap
+data:
+  init.sh: |
+    #!/bin/sh
+    set -eu
+
+    export PGPASSWORD="$DB_PASSWORD"
+    export HOME=/tmp
+
+    ready=0
+    for _ in $(seq 1 150); do
+      if pg_isready -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d postgres >/dev/null 2>&1; then
+        ready=1
+        break
+      fi
+      sleep 2
+    done
+    if [ "$ready" != "1" ]; then
+      echo "PostgreSQL did not become ready" >&2
+      exit 1
+    fi
+
+    if ! psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$DB_NAME'" | grep -qx 1; then
+      createdb -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$DB_NAME"
+    fi
+
+    initialized="$(psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -tAc "SELECT to_regclass('public.worklenz_compose_fresh_install') IS NOT NULL")"
+    history="$(psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -tAc "SELECT to_regclass('public.pgmigrations') IS NOT NULL")"
+    if [ "$initialized" = "t" ]; then
+      echo "Worklenz base schema already initialized"
+      exit 0
+    fi
+    if [ "$history" = "t" ] && psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -tAc "SELECT EXISTS (SELECT 1 FROM public.pgmigrations)" | grep -qx t; then
+      echo "Worklenz schema already migrated"
+      exit 0
+    fi
+
+    base64 -d /bootstrap/worklenz-base.sql.gz.b64 > /tmp/worklenz-base.sql.gz
+    gzip -dc /tmp/worklenz-base.sql.gz > /tmp/worklenz-base.sql
+    cat >> /tmp/worklenz-base.sql <<'SQL'
+    CREATE TABLE public.worklenz_compose_fresh_install (id boolean PRIMARY KEY DEFAULT true CHECK (id));
+    INSERT INTO public.worklenz_compose_fresh_install DEFAULT VALUES;
+    SQL
+    psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -1 -f /tmp/worklenz-base.sql
+    echo "Worklenz base schema initialized"
+  worklenz-base.sql.gz.b64: |
+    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
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+  labels:
+    app: ${{ defaults.app_name }}-pg-init
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-init
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-pg-init
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      containers:
+        - name: pg-init
+          image: postgres:16.4-alpine3.20
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /bootstrap/init.sh
+          env:
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DB_NAME
+              value: worklenz_db
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: bootstrap
+              mountPath: /bootstrap
+      volumes:
+        - name: bootstrap
+          configMap:
+            name: ${{ defaults.app_name }}-db-bootstrap
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-backend
+  annotations:
+    originImageName: chamikajaycey/worklenz-backend:3.4.6
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/Worklenz/worklenz/blob/v3.4.6/docker-compose.yml
+    docker-to-sealos.resource-override-source: Tested on Sealos with first-user registration, project and task actions, attachment upload, and a 60-second idle sample.
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-backend
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-backend
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: db-wait
+          image: postgres:16.4-alpine3.20
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$DB_PASSWORD"
+              for _ in $(seq 1 300); do
+                fresh="$(psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -tAc "SELECT to_regclass('public.worklenz_compose_fresh_install') IS NOT NULL" 2>/dev/null || true)"
+                history="$(psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -tAc "SELECT to_regclass('public.pgmigrations') IS NOT NULL" 2>/dev/null || true)"
+                if [ "$fresh" = "t" ]; then
+                  exit 0
+                fi
+                if [ "$history" = "t" ] && psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -tAc "SELECT EXISTS (SELECT 1 FROM public.pgmigrations)" 2>/dev/null | grep -qx t; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "Worklenz base schema marker not found" >&2
+              exit 1
+          env:
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DB_NAME
+              value: worklenz_db
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+        - name: migrate
+          image: chamikajaycey/worklenz-backend:3.4.6
+          imagePullPolicy: IfNotPresent
+          command:
+            - node
+            - scripts/compose-migrate.js
+          env:
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DB_NAME
+              value: worklenz_db
+            - name: WORKLENZ_DEPLOYMENT_MODE
+              value: self_hosted
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 51Mi
+            limits:
+              cpu: '1'
+              memory: 512Mi
+      containers:
+        - name: ${{ defaults.app_name }}-backend
+          image: chamikajaycey/worklenz-backend:3.4.6
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: '3000'
+            - name: TZ
+              value: Asia/Shanghai
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DB_NAME
+              value: worklenz_db
+            - name: DB_MAX_CLIENTS
+              value: '50'
+            - name: USE_PG_NATIVE
+              value: 'false'
+            - name: SESSION_SECRET
+              value: ${{ defaults.session_secret }}
+            - name: COOKIE_SECRET
+              value: ${{ defaults.cookie_secret }}
+            - name: JWT_SECRET
+              value: ${{ defaults.jwt_secret }}
+            - name: SESSION_NAME
+              value: worklenz.sid
+            - name: SESSION_COOKIE_SECURE
+              value: 'true'
+            - name: DOMAIN
+              value: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: FRONTEND_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: SERVER_CORS
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }},https://${{ defaults.client_portal_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: SOCKET_IO_CORS
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }},https://${{ defaults.client_portal_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: CLIENT_PORTAL_HOSTNAME
+              value: ${{ defaults.client_portal_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: WORKLENZ_DEPLOYMENT_MODE
+              value: self_hosted
+            - name: GOOGLE_CLIENT_ID
+              value: disabled
+            - name: GOOGLE_CLIENT_SECRET
+              value: disabled
+            - name: GOOGLE_CALLBACK_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}/api/auth/google/verify
+            - name: GOOGLE_ONE_TAP_ENABLED
+              value: 'false'
+            - name: STORAGE_PROVIDER
+              value: s3
+            - name: S3_REGION
+              value: us-east-1
+            ${{ if(inputs.enable_smtp === 'true') }}
+            - name: EMAIL_PROVIDER
+              value: smtp
+            - name: EMAIL_FROM
+              value: ${{ inputs.smtp_from }}
+            - name: SMTP_HOST
+              value: ${{ inputs.smtp_host }}
+            - name: SMTP_PORT
+              value: ${{ inputs.smtp_port }}
+            - name: SMTP_SECURE
+              value: ${{ inputs.smtp_secure }}
+            - name: SMTP_USER
+              value: ${{ inputs.smtp_user }}
+            - name: SMTP_PASSWORD
+              value: ${{ inputs.smtp_password }}
+            ${{ endif() }}
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: S3_ENDPOINT
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: S3_PUBLIC_URL
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)/$(S3_BUCKET)
+            ${{ else() }}
+            - name: STORAGE_MODE
+              value: local
+            - name: S3_HOST
+              value: ${{ defaults.s3_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: S3_BUCKET
+              value: worklenz-bucket
+            - name: S3_ACCESS_KEY_ID
+              value: ${{ defaults.s3_access_key }}
+            - name: S3_SECRET_ACCESS_KEY
+              value: ${{ defaults.s3_secret_key }}
+            - name: S3_ENDPOINT
+              value: http://${{ defaults.app_name }}-seaweedfs:8333
+            - name: S3_PUBLIC_URL
+              value: https://$(S3_HOST)/$(S3_BUCKET)
+            ${{ endif() }}
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /public/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 120
+          readinessProbe:
+            httpGet:
+              path: /public/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /public/health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 51Mi
+            limits:
+              cpu: '1'
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-backend
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+spec:
+  selector:
+    app: ${{ defaults.app_name }}-backend
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: chamikajaycey/worklenz-frontend:3.4.6
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/Worklenz/worklenz/blob/v3.4.6/docker-compose.yml
+    docker-to-sealos.resource-override-source: Tested on Sealos with first-user registration, project and task actions, attachment upload, and a 60-second idle sample.
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: chamikajaycey/worklenz-frontend:3.4.6
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: VITE_API_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: VITE_SOCKET_URL
+              value: wss://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: VITE_APP_VERSION
+              value: 3.4.6
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 5000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  selector:
+    app: ${{ defaults.app_name }}
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-client-portal
+  labels:
+    app: ${{ defaults.app_name }}-client-portal
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-client-portal
+data:
+  vn-etcvn-nginxvn-confvn-dvn-defaultvn-conf: |
+    server {
+      listen 8080;
+      server_name _;
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      location / {
+        proxy_pass http://127.0.0.1:5174;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Accept-Encoding "";
+        sub_filter 'http://backend:3000/api/client-portal' 'https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}/api/client-portal';
+        sub_filter_types application/javascript text/javascript;
+        sub_filter_once off;
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-client-portal
+  annotations:
+    originImageName: chamikajaycey/worklenz-client-portal:3.4.6
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/Worklenz/worklenz/blob/v3.4.6/docker-compose.yml
+    docker-to-sealos.resource-override-source: Tested on Sealos with the client portal sign-in page and backend API reachability.
+  labels:
+    app: ${{ defaults.app_name }}-client-portal
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-client-portal
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-client-portal
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-client-portal
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}-client-portal
+          image: chamikajaycey/worklenz-client-portal:3.4.6
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 5174
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /auth/login
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /auth/login
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /auth/login
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+        - name: client-portal-proxy
+          image: nginxinc/nginx-unprivileged:1.29.5-alpine@sha256:42a7d7f2ee23e9f5a1dcdf3647ba5c585bbd18f79e79cd817e70e8cd61c55779
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: proxy
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /auth/login
+              port: proxy
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /auth/login
+              port: proxy
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /auth/login
+              port: proxy
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-client-portal-cm
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: vn-etcvn-nginxvn-confvn-dvn-defaultvn-conf
+      volumes:
+        - name: ${{ defaults.app_name }}-client-portal-cm
+          configMap:
+            name: ${{ defaults.app_name }}-client-portal
+            items:
+              - key: vn-etcvn-nginxvn-confvn-dvn-defaultvn-conf
+                path: vn-etcvn-nginxvn-confvn-dvn-defaultvn-conf
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-client-portal
+  labels:
+    app: ${{ defaults.app_name }}-client-portal
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-client-portal
+spec:
+  selector:
+    app: ${{ defaults.app_name }}-client-portal
+  ports:
+    - name: http
+      port: 8080
+      targetPort: proxy
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 5000
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-client-portal
+  labels:
+    app: ${{ defaults.app_name }}-client-portal
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-client-portal
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.client_portal_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.client_portal_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-client-portal
+                port:
+                  number: 8080
+  tls:
+    - hosts:
+        - ${{ defaults.client_portal_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-backend-api
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /api
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 3000
+          - pathType: Prefix
+            path: /secure
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 3000
+          - pathType: Prefix
+            path: /public
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 3000
+          - pathType: Prefix
+            path: /csrf-token
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 3000
+          - pathType: Prefix
+            path: /uploads
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 3000
+          - pathType: Prefix
+            path: /storage
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 3000
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-backend-ws
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+    nginx.ingress.kubernetes.io/backend-protocol: WS
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /socket
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 3000
+          - pathType: Prefix
+            path: /socket.io
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 3000
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/worklenz/logo.png
+  name: Worklenz
+  type: link
