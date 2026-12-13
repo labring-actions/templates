@@ -1,0 +1,948 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: swetrix
+spec:
+  title: Swetrix
+  url: https://swetrix.com
+  gitRepo: https://github.com/Swetrix/swetrix
+  author: Sealos
+  description: Privacy-first, cookieless web analytics with events, funnels, error tracking, performance monitoring, and optional session replays.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/swetrix/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/swetrix/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/swetrix/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+    - monitor
+  defaults:
+    app_name:
+      type: string
+      value: swetrix-${{ random(8) }}
+    app_host:
+      type: string
+      value: swetrix-${{ random(8) }}
+    secret_key_base:
+      type: string
+      value: ${{ random(64) }}
+    clickhouse_password:
+      type: string
+      value: ${{ random(32) }}
+  inputs:
+    enable_s3_storage:
+      description: Store session replay recordings in a private Sealos object storage bucket. Disable to run core analytics without replay storage.
+      type: boolean
+      required: false
+      default: 'false'
+  i18n:
+    zh:
+      description: 注重隐私、无需 Cookie 的网站分析平台，提供事件、漏斗、错误跟踪、性能监控和可选会话回放。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/swetrix/README_zh.md
+      inputs:
+        enable_s3_storage:
+          description: 将会话回放录制存储在私有的 Sealos 对象存储桶中。关闭后仍可使用核心分析功能，但不提供回放存储。
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+---
+${{ else() }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-storage-mode
+  labels:
+    app: ${{ defaults.app_name }}-storage-mode
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage-mode
+data:
+  SESSION_REPLAY_STORAGE: disabled
+---
+${{ endif() }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-redis
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-redis
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    kb.io/database: redis-7.2.7
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/version: 7.2.7
+    clusterdefinition.kubeblocks.io/name: redis
+    clusterversion.kubeblocks.io/name: redis-7.2.7
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+    topologyKeys:
+      - kubernetes.io/hostname
+  clusterDefinitionRef: redis
+  terminationPolicy: Delete
+  topology: replication
+  componentSpecs:
+    - name: redis
+      componentDef: redis-7
+      serviceVersion: 7.2.7
+      replicas: 1
+      enabledLogs:
+        - running
+      env:
+        - name: CUSTOM_SENTINEL_MASTER_NAME
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      switchPolicy:
+        type: Noop
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+    - name: redis-sentinel
+      componentDef: redis-sentinel-7
+      serviceVersion: 7.2.7
+      replicas: 1
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-clickhouse
+  labels:
+    app: ${{ defaults.app_name }}-clickhouse
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-clickhouse
+data:
+  vn-etcvn-clickhousevn-servervn-configvn-dvn-networkvn-xml: |-
+    <clickhouse>
+      <listen_host>0.0.0.0</listen_host>
+    </clickhouse>
+  vn-etcvn-clickhousevn-servervn-configvn-dvn-preservevn-ramvn-xml: |-
+    <clickhouse>
+      <mark_cache_size>536870912</mark_cache_size>
+      <concurrent_threads_soft_limit_num>1</concurrent_threads_soft_limit_num>
+    </clickhouse>
+  vn-etcvn-clickhousevn-servervn-configvn-dvn-loggingvn-xml: |-
+    <clickhouse>
+      <logger>
+        <level>warning</level>
+        <console>true</console>
+      </logger>
+      <query_thread_log remove="remove"/>
+      <query_log remove="remove"/>
+      <text_log remove="remove"/>
+      <trace_log remove="remove"/>
+      <metric_log remove="remove"/>
+      <asynchronous_metric_log remove="remove"/>
+      <session_log remove="remove"/>
+      <part_log remove="remove"/>
+      <processors_profile_log remove="remove"/>
+      <asynchronous_insert_log remove="remove"/>
+      <query_metric_log remove="remove"/>
+      <opentelemetry_span_log remove="remove"/>
+    </clickhouse>
+  vn-etcvn-clickhousevn-servervn-usersvn-dvn-uservn-lvn-ramvn-xml: |-
+    <clickhouse>
+      <profiles>
+        <default>
+          <async_insert>0</async_insert>
+          <max_block_size>2048</max_block_size>
+          <max_download_threads>1</max_download_threads>
+          <input_format_parallel_parsing>0</input_format_parallel_parsing>
+          <output_format_parallel_formatting>0</output_format_parallel_formatting>
+          <log_queries>0</log_queries>
+          <log_query_threads>0</log_query_threads>
+        </default>
+      </profiles>
+    </clickhouse>
+  vn-etcvn-clickhousevn-servervn-usersvn-dvn-defaultvn-password: |-
+    <clickhouse>
+      <users>
+        <default>
+          <password>${{ defaults.clickhouse_password }}</password>
+        </default>
+      </users>
+    </clickhouse>
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-clickhouse
+  annotations:
+    originImageName: clickhouse/clickhouse-server:26.8.36.3-alpine@sha256:f5443f9ffa48f0154cdd50cab39fed732201762574a27f04f1f564bbba81832d
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-clickhouse
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-clickhouse
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-clickhouse
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-clickhouse
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-clickhouse
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}-clickhouse
+          image: clickhouse/clickhouse-server:26.8.36.3-alpine@sha256:f5443f9ffa48f0154cdd50cab39fed732201762574a27f04f1f564bbba81832d
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: CLICKHOUSE_DB
+              value: analytics
+            - name: CLICKHOUSE_USER
+              value: default
+            - name: CLICKHOUSE_PASSWORD
+              value: ${{ defaults.clickhouse_password }}
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 8123
+              protocol: TCP
+            - name: tcp
+              containerPort: 9000
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 101
+            runAsGroup: 101
+          startupProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 50m
+              memory: 51Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: vn-varvn-libvn-clickhouse
+              mountPath: /var/lib/clickhouse
+            - name: ${{ defaults.app_name }}-clickhouse-cm
+              mountPath: /etc/clickhouse-server/config.d/network.xml
+              subPath: vn-etcvn-clickhousevn-servervn-configvn-dvn-networkvn-xml
+            - name: ${{ defaults.app_name }}-clickhouse-cm
+              mountPath: /etc/clickhouse-server/config.d/preserve-ram.xml
+              subPath: vn-etcvn-clickhousevn-servervn-configvn-dvn-preservevn-ramvn-xml
+            - name: ${{ defaults.app_name }}-clickhouse-cm
+              mountPath: /etc/clickhouse-server/config.d/logging.xml
+              subPath: vn-etcvn-clickhousevn-servervn-configvn-dvn-loggingvn-xml
+            - name: ${{ defaults.app_name }}-clickhouse-cm
+              mountPath: /etc/clickhouse-server/users.d/user-ram.xml
+              subPath: vn-etcvn-clickhousevn-servervn-usersvn-dvn-uservn-lvn-ramvn-xml
+            - name: ${{ defaults.app_name }}-clickhouse-cm
+              mountPath: /etc/clickhouse-server/users.d/default-password.xml
+              subPath: vn-etcvn-clickhousevn-servervn-usersvn-dvn-defaultvn-password
+      volumes:
+        - name: ${{ defaults.app_name }}-clickhouse-cm
+          configMap:
+            name: ${{ defaults.app_name }}-clickhouse
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-varvn-libvn-clickhouse
+        annotations:
+          path: /var/lib/clickhouse
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}-clickhouse
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-clickhouse
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-clickhouse
+  labels:
+    app: ${{ defaults.app_name }}-clickhouse
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-clickhouse
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8123
+      targetPort: http
+      protocol: TCP
+    - name: tcp
+      port: 9000
+      targetPort: tcp
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-clickhouse
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-api
+  annotations:
+    originImageName: swetrix/swetrix-api:v5.5.4@sha256:4444c3445e1d7b233e20371771ed044b335c1d952cd20b8fb2cc984ddedb653d
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-api
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-api
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 0
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-api
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-clickhouse
+          image: clickhouse/clickhouse-server:26.8.36.3-alpine@sha256:f5443f9ffa48f0154cdd50cab39fed732201762574a27f04f1f564bbba81832d
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              for i in $(seq 1 180); do
+                if wget --no-verbose --tries=1 --spider "${CLICKHOUSE_HOST}/ping" >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              exit 1
+          env:
+            - name: CLICKHOUSE_HOST
+              value: http://${{ defaults.app_name }}-clickhouse.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8123
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 101
+            runAsGroup: 101
+        - name: wait-for-redis
+          image: public.ecr.aws/docker/library/redis:7.2-alpine@sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export REDISCLI_AUTH="$REDIS_PASSWORD"
+              for i in $(seq 1 180); do
+                if redis-cli -h "$REDIS_HOST" -p 6379 ping 2>/dev/null | grep -qx PONG; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              exit 1
+          env:
+            - name: REDIS_HOST
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+      containers:
+        - name: ${{ defaults.app_name }}-api
+          image: swetrix/swetrix-api:v5.5.4@sha256:4444c3445e1d7b233e20371771ed044b335c1d952cd20b8fb2cc984ddedb653d
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: BASE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: SECRET_KEY_BASE
+              value: ${{ defaults.secret_key_base }}
+            - name: DISABLE_REGISTRATION
+              value: 'true'
+            - name: DEBUG_MODE
+              value: 'false'
+            - name: IS_PRIMARY_NODE
+              value: 'true'
+            - name: CLIENT_IP_HEADER
+              value: x-forwarded-for
+            - name: CLICKHOUSE_HOST
+              value: http://${{ defaults.app_name }}-clickhouse.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: CLICKHOUSE_USER
+              value: default
+            - name: CLICKHOUSE_PORT
+              value: '8123'
+            - name: CLICKHOUSE_DATABASE
+              value: analytics
+            - name: CLICKHOUSE_PASSWORD
+              value: ${{ defaults.clickhouse_password }}
+            - name: REDIS_HOST
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: REDIS_PORT
+              value: '6379'
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+            - name: SMTP_MOCK
+              value: 'true'
+            - name: ENABLE_INTEGRATIONS
+              value: 'false'
+            - name: ENABLE_TELEGRAM_INTEGRATION
+              value: 'false'
+            - name: SENTRY_ENABLED
+              value: 'false'
+            - name: TZ
+              value: Asia/Shanghai
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: SESSION_REPLAY_S3_ENDPOINT
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: SESSION_REPLAY_S3_BUCKET
+              value: $(S3_BUCKET)
+            - name: SESSION_REPLAY_S3_ACCESS_KEY_ID
+              value: $(S3_ACCESS_KEY_ID)
+            - name: SESSION_REPLAY_S3_SECRET_ACCESS_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            - name: SESSION_REPLAY_S3_REGION
+              value: us-east-1
+            - name: SESSION_REPLAY_S3_FORCE_PATH_STYLE
+              value: 'true'
+            ${{ else() }}
+            # Session replay storage is disabled without an object storage bucket.
+            - name: SESSION_REPLAY_S3_ENDPOINT
+              value: ''
+            - name: SESSION_REPLAY_S3_BUCKET
+              value: ''
+            ${{ endif() }}
+          ports:
+            - name: http
+              containerPort: 5005
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 72
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 200m
+              memory: 51Mi
+            limits:
+              cpu: '2'
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-api
+  labels:
+    app: ${{ defaults.app_name }}-api
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-api
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 5005
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-frontend
+  annotations:
+    originImageName: swetrix/swetrix-fe:v5.5.4@sha256:29edb8211782bf6a4487d09b460861fbf740d12520920b2e608b7d990e2eb4ed
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-frontend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-frontend
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 0
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-frontend
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-frontend
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}-frontend
+          image: swetrix/swetrix-fe:v5.5.4@sha256:29edb8211782bf6a4487d09b460861fbf740d12520920b2e608b7d990e2eb4ed
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: BASE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: API_ORIGIN
+              value: http://${{ defaults.app_name }}-api.${{ SEALOS_NAMESPACE }}.svc.cluster.local:5005
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 48
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 200m
+              memory: 51Mi
+            limits:
+              cpu: '2'
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-frontend
+  labels:
+    app: ${{ defaults.app_name }}-frontend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-frontend
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-frontend
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-etcvn-nginxvn-confvn-dvn-defaultvn-conf: |-
+    map $http_upgrade $connection_upgrade {
+      default upgrade;
+      "" close;
+    }
+
+    server {
+      listen 80;
+      server_name _;
+
+      add_header X-XSS-Protection "1; mode=block" always;
+      add_header X-Content-Type-Options "nosniff" always;
+      add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+      add_header Permissions-Policy "interest-cohort=()" always;
+      add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+      location /backend/ {
+        client_max_body_size 15m;
+        proxy_pass http://${{ defaults.app_name }}-api.${{ SEALOS_NAMESPACE }}.svc.cluster.local:5005/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_buffering on;
+        proxy_buffer_size 256k;
+        proxy_buffers 64 512k;
+        proxy_busy_buffers_size 16m;
+        proxy_temp_file_write_size 16m;
+        proxy_max_temp_file_size 1024m;
+      }
+
+      location / {
+        proxy_pass http://${{ defaults.app_name }}-frontend.${{ SEALOS_NAMESPACE }}.svc.cluster.local:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_buffering on;
+        proxy_buffer_size 256k;
+        proxy_buffers 64 512k;
+        proxy_busy_buffers_size 16m;
+        proxy_temp_file_write_size 16m;
+        proxy_max_temp_file_size 1024m;
+      }
+
+      gzip on;
+      gzip_vary on;
+      gzip_proxied any;
+      gzip_comp_level 6;
+      gzip_types text/plain text/css text/xml application/json application/javascript application/rss+xml application/atom+xml image/svg+xml;
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: nginx:1.31.8-alpine@sha256:fed7e14be83cbd2661a75cdc5b872d936cf155d46c327084d30b8df19ae88d72
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: nginx:1.31.8-alpine@sha256:fed7e14be83cbd2661a75cdc5b872d936cf155d46c327084d30b8df19ae88d72
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: vn-etcvn-nginxvn-confvn-dvn-defaultvn-conf
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /backend/
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/swetrix/logo.png
+  name: Swetrix
+  type: link
