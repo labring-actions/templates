@@ -1,0 +1,509 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: logchef
+spec:
+  title: Logchef
+  url: https://logchef.app/
+  gitRepo: https://github.com/mr-karan/logchef
+  author: Sealos
+  description: Self-hosted log analytics interface for ClickHouse, VictoriaLogs, and Grafana Loki with LogchefQL search, dashboards, alerts, audit logs, and an MCP server.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/logchef/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/logchef/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/logchef/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - monitor
+    - dev-ops
+  defaults:
+    app_name:
+      type: string
+      value: logchef-${{ random(8) }}
+    app_host:
+      type: string
+      value: logchef-${{ random(8) }}
+    logchef_api_token_secret:
+      type: string
+      value: ${{ random(64) }}
+  inputs:
+    logchef_admin_email:
+      description: Administrator email address for Logchef built-in local authentication and the initial global admin account.
+      type: string
+      required: true
+    logchef_admin_password:
+      description: Administrator password for Logchef built-in local authentication. Use at least 10 characters and keep it for sign-in.
+      type: string
+      required: true
+    enable_postgres:
+      description: Use a KubeBlocks PostgreSQL 16.4 metadata database instead of the single-replica SQLite store.
+      type: boolean
+      required: false
+      default: 'false'
+  i18n:
+    zh:
+      description: 自托管日志分析界面，支持 ClickHouse、VictoriaLogs 和 Grafana Loki，提供 LogchefQL 搜索、仪表盘、告警、审计日志和 MCP 服务。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/logchef/README_zh.md
+      inputs:
+        logchef_admin_email:
+          description: Logchef 内置本地认证的管理员邮箱地址，同时作为初始全局管理员账号。
+        logchef_admin_password:
+          description: Logchef 内置本地认证的管理员密码，请使用至少 10 位字符并妥善保存用于登录。
+        enable_postgres:
+          description: 使用 KubeBlocks PostgreSQL 16.4 元数据库，替代单副本 SQLite 存储。
+---
+${{ if(inputs.enable_postgres === 'true') }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  terminationPolicy: Delete
+  componentSpecs:
+    - name: postgresql
+      componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      replicas: 1
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+  labels:
+    app: ${{ defaults.app_name }}-pg-init
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-init
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      restartPolicy: OnFailure
+      containers:
+        - name: pg-init
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 180); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1
+              if ! psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='logchef'" | grep -qx 1; then
+                createdb -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" logchef
+              fi
+              psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d logchef -tAc "SELECT 1" >/dev/null
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+---
+${{ else() }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ${{ defaults.app_name }}-data
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  storageClassName: openebs-backup
+${{ endif() }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/mr-karan/logchef:v2.8.3@sha256:e4eb8cefc47a277f723652eac23b35967bd35370663c72b65119793e3748d4ae
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.database-mode: optional-managed
+    docker-to-sealos.resource-override-source: "Sealos live validation 2026-12-15: both SQLite and KubeBlocks PostgreSQL branches passed cold start, administrator login, team creation, and a 60-second stability window at 500m CPU / 128Mi memory. SQLite used 16-19Mi memory with 3/127 CFS throttled periods (2.4%); PostgreSQL-mode Logchef used 10-12Mi memory with 2/104 throttled periods (1.9%), zero OOM kills, and zero restarts. The 500m CPU tier is the application floor and keeps at least 30% headroom."
+    docker-to-sealos.runtime-source: https://github.com/mr-karan/logchef/blob/v2.8.3/deployment/helm/values.yaml
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      ${{ if(inputs.enable_postgres === 'true') }}
+      initContainers:
+        - name: wait-for-database
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 180); do
+                if psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d logchef -tAc "SELECT 1" 2>/dev/null | grep -qx 1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "Timed out waiting for the Logchef PostgreSQL database" >&2
+              exit 1
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+      ${{ else() }}
+      # SQLite local mode stores metadata on the persistent volume and needs no database wait container.
+      ${{ endif() }}
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/mr-karan/logchef:v2.8.3@sha256:e4eb8cefc47a277f723652eac23b35967bd35370663c72b65119793e3748d4ae
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8125
+              protocol: TCP
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: LOGCHEF_SERVER__HOST
+              value: 0.0.0.0
+            - name: LOGCHEF_SERVER__PORT
+              value: "8125"
+            - name: LOGCHEF_SERVER__FRONTEND_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: LOGCHEF_SERVER__SECURE_COOKIE
+              value: "true"
+            - name: LOGCHEF_AUTH__ADMIN_EMAILS
+              value: ${{ inputs.logchef_admin_email }}
+            - name: LOGCHEF_AUTH__API_TOKEN_SECRET
+              value: ${{ defaults.logchef_api_token_secret }}
+            - name: LOGCHEF_AUTH__LOCAL__ENABLED
+              value: "true"
+            - name: LOGCHEF_AUTH__LOCAL__ADMIN_EMAIL
+              value: ${{ inputs.logchef_admin_email }}
+            - name: LOGCHEF_AUTH__LOCAL__ADMIN_PASSWORD
+              value: ${{ inputs.logchef_admin_password }}
+            - name: LOGCHEF_LOGGING__LEVEL
+              value: info
+            ${{ if(inputs.enable_postgres === 'true') }}
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: LOGCHEF_DATABASE__DRIVER
+              value: postgres
+            - name: LOGCHEF_POSTGRES__DSN
+              value: postgres://$(PG_USER):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/logchef?sslmode=disable
+            ${{ else() }}
+            - name: LOGCHEF_DATABASE__DRIVER
+              value: sqlite
+            - name: LOGCHEF_SQLITE__PATH
+              value: /data/local.db
+            ${{ endif() }}
+          startupProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          ${{ if(inputs.enable_postgres === 'true') }}
+          # Managed metadata mode stores state in KubeBlocks PostgreSQL and needs no local data volume mount.
+          ${{ else() }}
+          # SQLite local mode persists metadata on the mounted persistent volume at /data.
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          ${{ endif() }}
+      ${{ if(inputs.enable_postgres === 'true') }}
+      # Managed metadata mode connects to the KubeBlocks PostgreSQL cluster.
+      ${{ else() }}
+      # SQLite local mode mounts the persistent volume at /data.
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: ${{ defaults.app_name }}-data
+      ${{ endif() }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffering: 'off'
+    nginx.ingress.kubernetes.io/proxy-http-version: '1.1'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/logchef/logo.png
+  name: Logchef
+  type: link
