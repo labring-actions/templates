@@ -1,0 +1,532 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: webcalendar
+spec:
+  title: WebCalendar
+  url: https://www.k5n.us/webcalendar/
+  gitRepo: https://github.com/craigk5n/webcalendar
+  author: Sealos
+  description: Self-hosted multi-user calendar for shared scheduling, layered calendars, event reminders, iCalendar import and export, and RSS feeds.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/webcalendar/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/webcalendar/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/webcalendar/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: webcalendar-${{ random(8) }}
+    app_host:
+      type: string
+      value: webcalendar-${{ random(8) }}
+  inputs:
+    admin_login:
+      description: Administrator login with at least 3 characters using letters, numbers, underscores, or hyphens.
+      type: string
+      required: true
+      default: admin
+    admin_password:
+      description: Administrator password with at least 8 characters.
+      type: password
+      required: true
+    enable_mysql:
+      description: Use a managed KubeBlocks MySQL database. Disable to store calendar data in SQLite on persistent storage.
+      type: boolean
+      required: false
+      default: 'false'
+  i18n:
+    zh:
+      description: 自托管多用户日历，支持共享日程、分层日历、事件提醒、iCalendar 导入导出和 RSS 订阅。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/webcalendar/README_zh.md
+      inputs:
+        admin_login:
+          description: 管理员登录名，至少 3 个字符，仅可使用字母、数字、下划线或连字符。
+        admin_password:
+          description: 管理员密码，至少 8 个字符。
+        enable_mysql:
+          description: 使用 KubeBlocks 托管 MySQL 数据库。关闭后，日历数据将存储在持久化卷上的 SQLite 数据库中。
+---
+${{ if(inputs.enable_mysql === 'true') }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-mysql
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-mysql
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    kb.io/database: ac-mysql-8.0.30-1
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    clusterdefinition.kubeblocks.io/name: apecloud-mysql
+    clusterversion.kubeblocks.io/name: ac-mysql-8.0.30-1
+spec:
+  affinity:
+    nodeLabels: {}
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+    topologyKeys:
+      - kubernetes.io/hostname
+  clusterDefinitionRef: apecloud-mysql
+  clusterVersionRef: ac-mysql-8.0.30-1
+  componentSpecs:
+    - componentDefRef: mysql
+      monitor: true
+      name: mysql
+      noCreatePDB: false
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-mysql
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+  terminationPolicy: Delete
+  tolerations: []
+---
+${{ endif() }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-etcvn-apache2vn-confvn-enabledvn-zzvn-webcalendarvn-conf: |
+    <LocationMatch "^/wizard/">
+      Require all denied
+    </LocationMatch>
+  vn-usrvn-localvn-etcvn-phpvn-confvn-dvn-zzvn-webcalendarvn-ini: |
+    date.timezone = Asia/Shanghai
+    memory_limit = 128M
+    upload_max_filesize = 32M
+    post_max_size = 32M
+  vn-optvn-sealosvn-configurevn-php: |
+    <?php
+    declare(strict_types=1);
+
+    $settings = [
+      'SERVER_URL' => (string) getenv('WEBCALENDAR_SERVER_URL'),
+      'SERVER_TIMEZONE' => 'Asia/Shanghai',
+      'TIMEZONE' => 'Asia/Shanghai',
+    ];
+
+    if (getenv('WEBCALENDAR_DB_TYPE') === 'sqlite3') {
+      $db = new SQLite3((string) getenv('WEBCALENDAR_DB_DATABASE'));
+      $statement = $db->prepare(
+        'INSERT OR REPLACE INTO webcal_config (cal_setting, cal_value) VALUES (:setting, :value)'
+      );
+      foreach ($settings as $setting => $value) {
+        $statement->bindValue(':setting', $setting, SQLITE3_TEXT);
+        $statement->bindValue(':value', $value, SQLITE3_TEXT);
+        $statement->execute();
+        $statement->reset();
+      }
+      $statement->close();
+      $db->close();
+    } else {
+      mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+      $db = new mysqli(
+        (string) getenv('WEBCALENDAR_DB_HOST'),
+        (string) getenv('WEBCALENDAR_DB_LOGIN'),
+        (string) getenv('WEBCALENDAR_DB_PASSWORD'),
+        (string) getenv('WEBCALENDAR_DB_DATABASE')
+      );
+      $statement = $db->prepare(
+        'INSERT INTO webcal_config (cal_setting, cal_value) VALUES (?, ?) '
+        . 'ON DUPLICATE KEY UPDATE cal_value = VALUES(cal_value)'
+      );
+      foreach ($settings as $setting => $value) {
+        $statement->bind_param('ss', $setting, $value);
+        $statement->execute();
+      }
+      $statement->close();
+      $db->close();
+    }
+  vn-optvn-sealosvn-installvn-sh: |
+    #!/bin/sh
+    set -eu
+
+    case "${WEBCALENDAR_ADMIN_LOGIN}" in
+      *[!A-Za-z0-9_-]*)
+        echo "admin_login may contain only letters, numbers, underscores, and hyphens" >&2
+        exit 1
+        ;;
+    esac
+
+    if [ "${#WEBCALENDAR_ADMIN_LOGIN}" -lt 3 ]; then
+      echo "admin_login must contain at least 3 characters" >&2
+      exit 1
+    fi
+
+    if [ "${#WEBCALENDAR_ADMIN_PASSWORD}" -lt 8 ]; then
+      echo "admin_password must contain at least 8 characters" >&2
+      exit 1
+    fi
+
+    mkdir -p /data/cache
+    if ! php /var/www/html/wizard/headless.php --use-env \
+      --admin-login="${WEBCALENDAR_ADMIN_LOGIN}" \
+      --admin-password="${WEBCALENDAR_ADMIN_PASSWORD}"; then
+      echo "Retrying headless installation after first-run database creation" >&2
+      php /var/www/html/wizard/headless.php --use-env \
+        --admin-login="${WEBCALENDAR_ADMIN_LOGIN}" \
+        --admin-password="${WEBCALENDAR_ADMIN_PASSWORD}"
+    fi
+    php /opt/sealos/configure.php
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: craigk5n/webcalendar:1.9.29-php8-apache@sha256:5ece0e49b0d4c792d339e4124fc9997af46f368ee1621242d19e612e68ac883b
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 33
+        runAsGroup: 33
+        fsGroup: 33
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+        sysctls:
+          - name: net.ipv4.ip_unprivileged_port_start
+            value: '0'
+      initContainers:
+        - name: install
+          image: craigk5n/webcalendar:1.9.29-php8-apache@sha256:5ece0e49b0d4c792d339e4124fc9997af46f368ee1621242d19e612e68ac883b
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /opt/sealos/install.sh
+          env:
+            - name: WEBCALENDAR_USE_ENV
+              value: 'true'
+            - name: WEBCALENDAR_MODE
+              value: prod
+            - name: WEBCALENDAR_SERVER_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}/
+            - name: WEBCALENDAR_DB_CACHEDIR
+              value: /data/cache
+            - name: WEBCALENDAR_ADMIN_LOGIN
+              value: ${{ inputs.admin_login }}
+            - name: WEBCALENDAR_ADMIN_PASSWORD
+              value: ${{ inputs.admin_password }}
+            ${{ if(inputs.enable_mysql === 'true') }}
+            - name: WEBCALENDAR_DB_TYPE
+              value: mysqli
+            - name: WEBCALENDAR_DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: host
+            - name: WEBCALENDAR_DB_LOGIN
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: username
+            - name: WEBCALENDAR_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: password
+            - name: WEBCALENDAR_DB_DATABASE
+              value: webcalendar_php8
+            ${{ else() }}
+            - name: WEBCALENDAR_DB_TYPE
+              value: sqlite3
+            - name: WEBCALENDAR_DB_DATABASE
+              value: /data/webcalendar.sqlite3
+            ${{ endif() }}
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 33
+            runAsGroup: 33
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/sealos/install.sh
+              subPath: vn-optvn-sealosvn-installvn-sh
+              readOnly: true
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/sealos/configure.php
+              subPath: vn-optvn-sealosvn-configurevn-php
+              readOnly: true
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/apache2/conf-enabled/zz-webcalendar.conf
+              subPath: vn-etcvn-apache2vn-confvn-enabledvn-zzvn-webcalendarvn-conf
+              readOnly: true
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /usr/local/etc/php/conf.d/zz-webcalendar.ini
+              subPath: vn-usrvn-localvn-etcvn-phpvn-confvn-dvn-zzvn-webcalendarvn-ini
+              readOnly: true
+            - name: vn-data
+              mountPath: /data
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: craigk5n/webcalendar:1.9.29-php8-apache@sha256:5ece0e49b0d4c792d339e4124fc9997af46f368ee1621242d19e612e68ac883b
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: WEBCALENDAR_USE_ENV
+              value: 'true'
+            - name: WEBCALENDAR_MODE
+              value: prod
+            - name: WEBCALENDAR_SERVER_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}/
+            - name: WEBCALENDAR_DB_CACHEDIR
+              value: /data/cache
+            - name: TZ
+              value: Asia/Shanghai
+            ${{ if(inputs.enable_mysql === 'true') }}
+            - name: WEBCALENDAR_DB_TYPE
+              value: mysqli
+            - name: WEBCALENDAR_DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: host
+            - name: WEBCALENDAR_DB_LOGIN
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: username
+            - name: WEBCALENDAR_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: password
+            - name: WEBCALENDAR_DB_DATABASE
+              value: webcalendar_php8
+            ${{ else() }}
+            - name: WEBCALENDAR_DB_TYPE
+              value: sqlite3
+            - name: WEBCALENDAR_DB_DATABASE
+              value: /data/webcalendar.sqlite3
+            ${{ endif() }}
+          ports:
+            - name: http
+              containerPort: 80
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /login.php
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 72
+          readinessProbe:
+            httpGet:
+              path: /login.php
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /login.php
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 33
+            runAsGroup: 33
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/apache2/conf-enabled/zz-webcalendar.conf
+              subPath: vn-etcvn-apache2vn-confvn-enabledvn-zzvn-webcalendarvn-conf
+              readOnly: true
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /usr/local/etc/php/conf.d/zz-webcalendar.ini
+              subPath: vn-usrvn-localvn-etcvn-phpvn-confvn-dvn-zzvn-webcalendarvn-ini
+              readOnly: true
+            - name: vn-data
+              mountPath: /data
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/webcalendar/logo.png
+  name: WebCalendar
+  type: link
