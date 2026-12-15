@@ -1,0 +1,1259 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: omnivore
+spec:
+  title: Omnivore
+  url: https://omnivore.app/
+  gitRepo: https://github.com/omnivore-app/omnivore
+  author: Sealos
+  description: Open-source read-it-later platform with article saving, highlights, notes, labels, search, and optional private object storage for PDFs and exports.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/omnivore/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/omnivore/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/omnivore/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: omnivore-${{ random(8) }}
+    app_host:
+      type: string
+      value: omnivore-${{ random(8) }}
+    jwt_secret:
+      type: string
+      value: ${{ random(64) }}
+    sso_jwt_secret:
+      type: string
+      value: ${{ random(64) }}
+    content_fetch_token:
+      type: string
+      value: ${{ random(64) }}
+  inputs:
+    enable_s3_storage:
+      description: Create a private Sealos object storage bucket for PDF uploads and data exports. When disabled, Omnivore runs in its self-hosted mode without object storage and these features are unavailable.
+      type: boolean
+      required: false
+      default: 'false'
+  i18n:
+    zh:
+      description: 开源稍后阅读平台，支持保存文章、划线与笔记、标签、搜索，并可选启用私有对象存储保存 PDF 与导出数据。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/omnivore/README_zh.md
+      inputs:
+        enable_s3_storage:
+          description: 创建私有 Sealos 对象存储桶以支持 PDF 上传和数据导出。关闭时使用官方自托管无对象存储模式，这些功能不可用。
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}-private
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-api
+spec:
+  policy: private
+${{ else() }}
+# Object storage is disabled for this self-hosted deployment; PDF uploads and exports are unavailable.
+---
+${{ endif() }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  annotations:
+    kubeblocks.io/extra-env: '{"KB_EMBEDDED_PGVECTOR":"on"}'
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  terminationPolicy: Delete
+  componentSpecs:
+    - name: postgresql
+      componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      replicas: 1
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-pg-config
+  labels:
+    app: ${{ defaults.app_name }}-pg-config
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-config
+data:
+  vn-scriptsvn-configurevn-pgvn-py: |
+    #!/usr/bin/env python3
+    import json
+    import os
+    import ssl
+    import sys
+    import time
+    import urllib.error
+    import urllib.request
+    from pathlib import Path
+
+    service_account_dir = Path('/var/run/secrets/kubernetes.io/serviceaccount')
+    namespace = (service_account_dir / 'namespace').read_text().strip()
+    token = (service_account_dir / 'token').read_text().strip()
+    context = ssl.create_default_context(cafile=str(service_account_dir / 'ca.crt'))
+    api_host = os.environ['KUBERNETES_SERVICE_HOST']
+    api_port = os.environ.get('KUBERNETES_SERVICE_PORT', '443')
+    api_base = f'https://{api_host}:{api_port}'
+    cluster_name = os.environ['OMNIVORE_PG_CLUSTER']
+    configuration_name = f'{cluster_name}-postgresql'
+    configmap_name = f'{configuration_name}-postgresql-configuration'
+    headers = {'Authorization': f'Bearer {token}', 'Accept': 'application/json'}
+
+    def request(method, path, body=None, content_type=None):
+        request_headers = dict(headers)
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            request_headers['Content-Type'] = content_type or 'application/json'
+        request = urllib.request.Request(api_base + path, data=data, headers=request_headers, method=method)
+        with urllib.request.urlopen(request, context=context, timeout=15) as response:
+            payload = response.read()
+            return json.loads(payload) if payload else None
+
+    def get(path):
+        try:
+            return request('GET', path)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            raise
+
+    configuration_path = (
+        f'/apis/apps.kubeblocks.io/v1alpha1/namespaces/{namespace}/configurations/{configuration_name}'
+    )
+    configuration = None
+    for _ in range(180):
+        configuration = get(configuration_path)
+        if configuration:
+            break
+        time.sleep(2)
+    if not configuration:
+        raise SystemExit('Timed out waiting for the KubeBlocks PostgreSQL configuration resource')
+
+    details = configuration['spec'].get('configItemDetails', [])
+    matched = False
+    for item in details:
+        if item.get('name') == 'postgresql-configuration':
+            item.setdefault('configFileParams', {})['postgresql.conf'] = {
+                'parameters': {'max_connections': '200'}
+            }
+            matched = True
+            break
+    if not matched:
+        raise SystemExit('PostgreSQL configuration template was not found')
+
+    request(
+        'PATCH',
+        configuration_path,
+        {'spec': {'configItemDetails': details}},
+        'application/merge-patch+json',
+    )
+
+    configmap_path = f'/api/v1/namespaces/{namespace}/configmaps/{configmap_name}'
+    for _ in range(180):
+        configmap = get(configmap_path)
+        if configmap and 'max_connections = 200' in configmap.get('data', {}).get('postgresql.conf', ''):
+            print('PostgreSQL max_connections set to 200')
+            sys.exit(0)
+        time.sleep(2)
+    raise SystemExit('Timed out waiting for max_connections to render in the PostgreSQL ConfigMap')
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-db-role
+  labels:
+    app: ${{ defaults.app_name }}-db-role
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-db-role
+data:
+  PG_USER: app_user
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-config
+  labels:
+    app: ${{ defaults.app_name }}-pg-config
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-config
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      automountServiceAccountToken: true
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      restartPolicy: OnFailure
+      containers:
+        - name: pg-config
+          image: ghcr.io/omnivore-app/sh-migrate@sha256:b31855364f1edde883d1edb890ac97e864813350ceabeb2241a03ca2bf62c84c
+          imagePullPolicy: IfNotPresent
+          command:
+            - python3
+            - /scripts/configure-pg.py
+          env:
+            - name: OMNIVORE_PG_CLUSTER
+              value: ${{ defaults.app_name }}-pg
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-pg-config-cm
+              mountPath: /scripts/configure-pg.py
+              subPath: vn-scriptsvn-configurevn-pgvn-py
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: ${{ defaults.app_name }}-pg-config-cm
+          configMap:
+            name: ${{ defaults.app_name }}-pg-config
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+  labels:
+    app: ${{ defaults.app_name }}-pg-init
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-init
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      restartPolicy: OnFailure
+      containers:
+        - name: pg-init
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 900); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1
+              max_connections=""
+              for i in $(seq 1 900); do
+                max_connections=$(psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc "SHOW max_connections" 2>/dev/null || true)
+                if [ "$max_connections" = "200" ]; then
+                  break
+                fi
+                sleep 2
+              done
+              if [ "$max_connections" != "200" ]; then
+                echo "Timed out waiting for PostgreSQL max_connections=200" >&2
+                exit 1
+              fi
+              if ! psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='omnivore'" | grep -qx 1; then
+                createdb -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" omnivore
+              fi
+              available=$(psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d omnivore -tAc "SELECT count(*) FROM pg_available_extensions WHERE name IN ('pgcrypto','uuid-ossp','vector','ltree')")
+              if [ "$available" != "4" ]; then
+                echo "Required PostgreSQL extensions are unavailable" >&2
+                exit 1
+              fi
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-migrate
+  labels:
+    app: ${{ defaults.app_name }}-migrate
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-migrate
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: ghcr.io/omnivore-app/sh-migrate@sha256:b31855364f1edde883d1edb890ac97e864813350ceabeb2241a03ca2bf62c84c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$POSTGRES_PASSWORD"
+              for i in $(seq 1 900); do
+                if psql -h "$PG_HOST" -p "$PG_PORT" -U "$POSTGRES_USER" -d omnivore -tAc "SELECT 1" >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              psql -h "$PG_HOST" -p "$PG_PORT" -U "$POSTGRES_USER" -d omnivore -tAc "SELECT 1" >/dev/null
+              max_connections=""
+              for i in $(seq 1 900); do
+                max_connections=$(psql -h "$PG_HOST" -p "$PG_PORT" -U "$POSTGRES_USER" -d omnivore -tAc "SHOW max_connections" 2>/dev/null || true)
+                if [ "$max_connections" = "200" ]; then
+                  break
+                fi
+                sleep 2
+              done
+              if [ "$max_connections" != "200" ]; then
+                echo "Timed out waiting for PostgreSQL max_connections=200" >&2
+                exit 1
+              fi
+              exec /bin/sh ./packages/db/setup.sh
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PG_DB
+              value: omnivore
+            - name: NO_DEMO_USER
+              value: 'true'
+            - name: PG_POOL_MAX
+              value: '20'
+          resources:
+            limits:
+              cpu: 500m
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 25Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/omnivore-app/sh-web@sha256:59fecd78af5a03e55626de6b0faef41341b1ee5a1ffa234ee341f0b2e9b31c73
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/omnivore-app/omnivore/blob/bc8edc97a36008f1c77a3f278fcb75a6ae4a9373/self-hosting/docker-compose/docker-compose.yml
+    docker-to-sealos.resource-override-source: "Sealos live validation 2026-12-15: web passed 1 CPU / 256Mi with zero restarts, no new CFS throttling during a 60-second window, 26/990 (2.63%) cumulative throttled periods, and a 137-141Mi working set."
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/omnivore-app/sh-web@sha256:59fecd78af5a03e55626de6b0faef41341b1ee5a1ffa234ee341f0b2e9b31c73
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: NODE_OPTIONS
+              value: --max-old-space-size=1024
+            - name: BASE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: SERVER_BASE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: HIGHLIGHTS_BASE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: SSO_JWT_SECRET
+              value: ${{ defaults.sso_jwt_secret }}
+          startupProbe:
+            httpGet:
+              path: /api/healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /api/healthz
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 25Mi
+            limits:
+              cpu: '1'
+              memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-api
+  annotations:
+    originImageName: ghcr.io/omnivore-app/nsh-backend@sha256:9c6b2f1354e6a3ede3223c5752c16fc91bc84bc9a6b2419c13567c8d3b6cf586
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/omnivore-app/omnivore/blob/bc8edc97a36008f1c77a3f278fcb75a6ae4a9373/self-hosting/docker-compose/docker-compose.yml
+    docker-to-sealos.resource-override-source: "Sealos live validation 2026-12-15: API 1 CPU / 1024Mi passed with 77/2044 (3.77%) cumulative CFS throttling and about 356Mi working set; discover 1 CPU / 256Mi passed with 15/314 (4.78%) throttling and about 59Mi; content-fetch 2 CPU / 1024Mi passed with 15/562 (2.67%) throttling and about 226Mi; queue used 1 CPU with 59/559 (10.55%) cumulative throttling, so its final tier is 2 CPU / 512Mi with requests 200m / 51Mi. All long-running containers showed no new throttling during the 60-second stability window and zero restarts."
+  labels:
+    app: ${{ defaults.app_name }}-api
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-api
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-api
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-api
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-migration
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_ADMIN_PASSWORD"
+              for i in $(seq 1 900); do
+                result=$(psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_ADMIN_USER" -d omnivore -tAc "SELECT (to_regclass('omnivore.library_item') IS NOT NULL AND to_regclass('public.schemaversion') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_extension WHERE extname='vector') AND EXISTS (SELECT 1 FROM pg_extension WHERE extname='ltree') AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname='app_user') AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname='omnivore_user'))" 2>/dev/null || true)
+                if [ "$result" = "t" ]; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "Timed out waiting for Omnivore database migrations" >&2
+              exit 1
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+      containers:
+        - name: ${{ defaults.app_name }}-api
+          image: ghcr.io/omnivore-app/nsh-backend@sha256:9c6b2f1354e6a3ede3223c5752c16fc91bc84bc9a6b2419c13567c8d3b6cf586
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: ${{ defaults.app_name }}-db-role
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: NODE_OPTIONS
+              value: --max-old-space-size=2048
+            - name: API_ENV
+              value: local
+            - name: SLIM_MODE
+              value: 'true'
+            - name: SKIP_UPLOAD_ORIGINAL
+              value: 'true'
+            - name: RUN_QUEUE_AS_WORKER
+              value: 'false'
+            - name: RUN_DISCOVER_AS_WORKER
+              value: 'false'
+            - name: RUN_CONTENT_FETCH_AS_WORKER
+              value: 'false'
+            - name: AUTO_VERIFY
+              value: 'true'
+            - name: ENABLE_EMAIL_SIGNUP
+              value: 'true'
+            - name: CONTENT_FETCH_QUEUE_ENABLED
+              value: 'true'
+            - name: TRUST_PROXY
+              value: 'true'
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PG_DB
+              value: omnivore
+            - name: PG_POOL_MAX
+              value: '20'
+            - name: POSTGRES_MQ_URL
+              value: postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(PG_HOST):$(PG_PORT)/omnivore
+            - name: JWT_SECRET
+              value: ${{ defaults.jwt_secret }}
+            - name: SSO_JWT_SECRET
+              value: ${{ defaults.sso_jwt_secret }}
+            - name: CONTENT_FETCH_VERIFICATION_TOKEN
+              value: ${{ defaults.content_fetch_token }}
+            - name: VERIFICATION_TOKEN
+              value: ${{ defaults.content_fetch_token }}
+            - name: CLIENT_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: GATEWAY_URL
+              value: http://${{ defaults.app_name }}-api.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8080/api
+            - name: REST_BACKEND_ENDPOINT
+              value: http://${{ defaults.app_name }}-api.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8080/api
+            - name: LOCAL_EMAIL_DOMAIN
+              value: omnivore.local
+            - name: EXPORT_QUEUE_NAME
+              value: omnivore-backend-queue
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-private
+                  key: bucket
+            - name: AWS_ACCESS_KEY_ID
+              value: $(S3_ACCESS_KEY_ID)
+            - name: AWS_SECRET_ACCESS_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            - name: AWS_REGION
+              value: us-east-1
+            - name: GCS_USE_LOCAL_HOST
+              value: 'true'
+            - name: GCS_UPLOAD_BUCKET
+              value: $(S3_BUCKET)
+            - name: LOCAL_MINIO_URL
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: AWS_S3_ENDPOINT_URL
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            ${{ else() }}
+            # Object storage is disabled; PDF uploads and exports are unavailable.
+            - name: GCS_USE_LOCAL_HOST
+              value: 'false'
+            - name: GCS_UPLOAD_BUCKET
+              value: ''
+            ${{ endif() }}
+          startupProbe:
+            httpGet:
+              path: /_ah/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /_ah/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /_ah/health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 102Mi
+            limits:
+              cpu: '1'
+              memory: 1024Mi
+        - name: queue
+          image: ghcr.io/omnivore-app/nsh-backend@sha256:9c6b2f1354e6a3ede3223c5752c16fc91bc84bc9a6b2419c13567c8d3b6cf586
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: ${{ defaults.app_name }}-db-role
+          command:
+            - yarn
+            - workspace
+            - '@omnivore/api'
+            - start_queue_processor
+          ports:
+            - name: queue-http
+              containerPort: 3002
+              protocol: TCP
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: PORT
+              value: '3002'
+            - name: NODE_OPTIONS
+              value: --max-old-space-size=1024
+            - name: API_ENV
+              value: local
+            - name: SLIM_MODE
+              value: 'true'
+            - name: SKIP_UPLOAD_ORIGINAL
+              value: 'true'
+            - name: RUN_QUEUE_AS_WORKER
+              value: 'false'
+            - name: RUN_DISCOVER_AS_WORKER
+              value: 'false'
+            - name: RUN_CONTENT_FETCH_AS_WORKER
+              value: 'false'
+            - name: AUTO_VERIFY
+              value: 'true'
+            - name: ENABLE_EMAIL_SIGNUP
+              value: 'true'
+            - name: CONTENT_FETCH_QUEUE_ENABLED
+              value: 'true'
+            - name: TRUST_PROXY
+              value: 'true'
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PG_DB
+              value: omnivore
+            - name: PG_POOL_MAX
+              value: '20'
+            - name: POSTGRES_MQ_URL
+              value: postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(PG_HOST):$(PG_PORT)/omnivore
+            - name: JWT_SECRET
+              value: ${{ defaults.jwt_secret }}
+            - name: SSO_JWT_SECRET
+              value: ${{ defaults.sso_jwt_secret }}
+            - name: CONTENT_FETCH_VERIFICATION_TOKEN
+              value: ${{ defaults.content_fetch_token }}
+            - name: VERIFICATION_TOKEN
+              value: ${{ defaults.content_fetch_token }}
+            - name: CLIENT_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: GATEWAY_URL
+              value: http://${{ defaults.app_name }}-api.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8080/api
+            - name: REST_BACKEND_ENDPOINT
+              value: http://${{ defaults.app_name }}-api.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8080/api
+            - name: LOCAL_EMAIL_DOMAIN
+              value: omnivore.local
+            - name: EXPORT_QUEUE_NAME
+              value: omnivore-backend-queue
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-private
+                  key: bucket
+            - name: AWS_ACCESS_KEY_ID
+              value: $(S3_ACCESS_KEY_ID)
+            - name: AWS_SECRET_ACCESS_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            - name: AWS_REGION
+              value: us-east-1
+            - name: GCS_USE_LOCAL_HOST
+              value: 'true'
+            - name: GCS_UPLOAD_BUCKET
+              value: $(S3_BUCKET)
+            - name: LOCAL_MINIO_URL
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: AWS_S3_ENDPOINT_URL
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            ${{ else() }}
+            # Object storage is disabled; PDF uploads and exports are unavailable.
+            - name: GCS_USE_LOCAL_HOST
+              value: 'false'
+            - name: GCS_UPLOAD_BUCKET
+              value: ''
+            ${{ endif() }}
+          startupProbe:
+            httpGet:
+              path: /_ah/health
+              port: queue-http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /_ah/health
+              port: queue-http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /_ah/health
+              port: queue-http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 200m
+              memory: 51Mi
+            limits:
+              cpu: '2'
+              memory: 512Mi
+        - name: discover
+          image: ghcr.io/omnivore-app/nsh-backend@sha256:9c6b2f1354e6a3ede3223c5752c16fc91bc84bc9a6b2419c13567c8d3b6cf586
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - cd /app/packages/api && exec node dist/discover/src/index.js
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: SLIM_MODE
+              value: 'true'
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PG_DB
+              value: omnivore
+            - name: PG_POOL_MAX
+              value: '20'
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 25Mi
+            limits:
+              cpu: '1'
+              memory: 256Mi
+        - name: content-fetch
+          image: ghcr.io/omnivore-app/nsh-backend@sha256:9c6b2f1354e6a3ede3223c5752c16fc91bc84bc9a6b2419c13567c8d3b6cf586
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - cd /app/packages/api && exec node dist/content-fetch/src/app.js
+          ports:
+            - name: fetch-http
+              containerPort: 3003
+              protocol: TCP
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: PORT
+              value: '3003'
+            - name: NODE_OPTIONS
+              value: --max-old-space-size=2048
+            - name: SLIM_MODE
+              value: 'true'
+            - name: SKIP_UPLOAD_ORIGINAL
+              value: 'true'
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: POSTGRES_MQ_URL
+              value: postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(PG_HOST):$(PG_PORT)/omnivore
+            - name: VERIFICATION_TOKEN
+              value: ${{ defaults.content_fetch_token }}
+            - name: JWT_SECRET
+              value: ${{ defaults.jwt_secret }}
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}-private
+                  key: bucket
+            - name: AWS_ACCESS_KEY_ID
+              value: $(S3_ACCESS_KEY_ID)
+            - name: AWS_SECRET_ACCESS_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            - name: AWS_REGION
+              value: us-east-1
+            - name: GCS_USE_LOCAL_HOST
+              value: 'true'
+            - name: GCS_UPLOAD_BUCKET
+              value: $(S3_BUCKET)
+            - name: LOCAL_MINIO_URL
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: AWS_S3_ENDPOINT_URL
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            ${{ else() }}
+            # Object storage is disabled; PDF uploads and exports are unavailable.
+            - name: GCS_USE_LOCAL_HOST
+              value: 'false'
+            - name: GCS_UPLOAD_BUCKET
+              value: ''
+            ${{ endif() }}
+          startupProbe:
+            httpGet:
+              path: /_ah/health
+              port: fetch-http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /_ah/health
+              port: fetch-http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /_ah/health
+              port: fetch-http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 200m
+              memory: 102Mi
+            limits:
+              cpu: '2'
+              memory: 1024Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-api
+  labels:
+    app: ${{ defaults.app_name }}-api
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-api
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-api
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffering: 'off'
+    nginx.ingress.kubernetes.io/proxy-http-version: '1.1'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /api/client/auth
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /api/save
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /api
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-api
+                port:
+                  number: 8080
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/omnivore/logo.png
+  name: Omnivore
+  type: link
