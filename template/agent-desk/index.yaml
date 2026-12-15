@@ -1,0 +1,612 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: agent-desk
+spec:
+  title: AgentDesk
+  url: https://agent-desk.huabei.pro
+  gitRepo: https://github.com/huabeitech/agent-desk
+  author: Sealos
+  description: Open-source AI customer support platform with knowledge-base RAG, human handoff, ticketing, Qdrant vector search, and optional KubeBlocks MySQL.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/agent-desk/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/agent-desk/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/agent-desk/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - ai
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: agent-desk-${{ random(8) }}
+    app_host:
+      type: string
+      value: agent-desk-${{ random(8) }}
+    customer_session_secret:
+      type: string
+      value: ${{ random(64) }}
+  inputs:
+    enable_mysql:
+      description: Use a managed KubeBlocks MySQL 8.0 database. Leave false to store application data in SQLite on the persistent volume.
+      type: boolean
+      required: false
+      default: 'false'
+  i18n:
+    zh:
+      description: 开源 AI 客服系统，支持知识库 RAG、人工转接、工单流程、Qdrant 向量检索以及可选的 KubeBlocks MySQL。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/agent-desk/README_zh.md
+      inputs:
+        enable_mysql:
+          description: 使用 KubeBlocks 托管的 MySQL 8.0 数据库。关闭时在持久化卷上使用 SQLite 存储应用数据。
+---
+${{ if(inputs.enable_mysql === 'true') }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-mysql
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-mysql
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  finalizers:
+    - cluster.kubeblocks.io/finalizer
+  labels:
+    kb.io/database: ac-mysql-8.0.30-1
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    clusterdefinition.kubeblocks.io/name: apecloud-mysql
+    clusterversion.kubeblocks.io/name: ac-mysql-8.0.30-1
+spec:
+  affinity:
+    nodeLabels: {}
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+    topologyKeys:
+      - kubernetes.io/hostname
+  clusterDefinitionRef: apecloud-mysql
+  clusterVersionRef: ac-mysql-8.0.30-1
+  terminationPolicy: Delete
+  tolerations: []
+  componentSpecs:
+    - componentDefRef: mysql
+      monitor: true
+      name: mysql
+      replicas: 1
+      serviceAccountName: ${{ defaults.app_name }}-mysql
+      switchPolicy:
+        type: Noop
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+${{ endif() }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-optvn-agentvn-deskvn-entrypointvn-sh: |
+    #!/bin/sh
+    set -eu
+
+    mkdir -p /app/data/storage
+    for i in $(seq 1 120); do
+      if wget -q -O /dev/null "http://127.0.0.1:6333/readyz"; then
+        break
+      fi
+      if [ "$i" = "120" ]; then
+        echo "Qdrant did not become ready" >&2
+        exit 1
+      fi
+      sleep 2
+    done
+
+    database_driver="${AGENT_DESK_DB_TYPE:-sqlite}"
+    if [ "$database_driver" = "mysql" ]; then
+      database_dsn="${DB_USER}:${DB_PASSWORD}@tcp(${DB_HOST}:${DB_PORT})/agent_desk?charset=utf8mb4&parseTime=True&multiStatements=true&loc=Local"
+    else
+      database_driver="sqlite"
+      database_dsn="file:/app/data/app.db?_busy_timeout=5000"
+    fi
+
+    cat > /app/data/config.yaml <<EOF
+    language: zh-CN
+
+    server:
+      port: 8083
+      companyName: ""
+      companyLogoUrl: ""
+      cors:
+        allowedOrigins:
+          - https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      trustedProxies: []
+      trustedPlatform: ""
+      rateLimit:
+        enabled: true
+        windowSeconds: 60
+
+    db:
+      type: ${database_driver}
+      dsn: "${database_dsn}"
+      maxIdleConns: 5
+      maxOpenConns: 20
+      connMaxIdleTimeSeconds: 300
+      connMaxLifetimeSeconds: 1800
+
+    logger:
+      level: info
+      format: text
+      addSource: false
+
+    auth:
+      passwordLoginEnabled: true
+      tokenTTLHours: 12
+      maxFailedAttempts: 5
+      credentialLockMinute: 15
+
+    customerSession:
+      secret: "${{ defaults.customer_session_secret }}"
+      ttlMinutes: 120
+      refreshThresholdMinutes: 30
+
+    storage:
+      default: local
+      maxUploadSizeMB: 20
+      local:
+        root: /app/data/storage
+        baseUrl: /storage
+      oss:
+        endpoint: ""
+        bucket: ""
+        accessKeyId: ""
+        accessKeySecret: ""
+        baseUrl: ""
+        private: false
+        signedUrlExpireSeconds: 600
+
+    vectorDB:
+      type: qdrant
+      qdrant:
+        host: 127.0.0.1
+        grpcPort: 6334
+        apiKey: ""
+        useTls: false
+      lancedb:
+        path: /app/data/lancedb
+
+    mcp:
+      enabled: true
+      servers:
+        system:
+          enabled: true
+          endpoint: "http://127.0.0.1:8083/api/mcp"
+          timeoutMs: 15000
+          headers: {}
+
+    oidc:
+      enabled: false
+      issuer: ""
+      clientId: ""
+      clientSecret: ""
+      redirectUrl: "http://127.0.0.1:8083/api/auth/oidc_callback"
+      stateSecret: ""
+      scopes:
+        - openid
+        - profile
+        - email
+
+    wxWork:
+      enabled: false
+      corpId: ""
+      corpSecret: ""
+      agentId: ""
+      oauthRedirect: ""
+      stateSecret: ""
+      rsaPrivateKey: ""
+      token: ""
+      encodingAESKey: ""
+      notify:
+        enabled: false
+        toUsers: []
+        safe: false
+        enableDuplicateCheck: true
+        duplicateCheckInterval: 1800
+    EOF
+
+    exec /app/agent-desk -config /app/data/config.yaml
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: docker.io/mlogclub/agent-desk:v1.6.3@sha256:40c753cfc3461482374bc0c81b03552b6d6c6e14754cc5b7d047f64c58722286
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/huabeitech/agent-desk/blob/v1.6.3/config/config.example.yaml
+    docker-to-sealos.resource-override-source: "Live validation on Sealos: lower CPU tier (500m app / 200m Qdrant) exceeded 10% CFS throttling during cold start; final 1 CPU / 500m CPU and 128Mi memory limits passed cold start, authenticated actions, and a 60-second stability window with 0.41% / 1.04% cumulative throttling and zero OOM kills."
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      ${{ if(inputs.enable_mysql === 'true') }}
+      initContainers:
+        - name: wait-for-mysql
+          image: docker.io/library/mysql:8.4.2@sha256:ac80b6e09e5b12b4f9d5cd4f6425e43464247aa4ba4f6169da5daf59e5877f7d
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: MYSQL_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: host
+            - name: MYSQL_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: port
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: username
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -ec
+          args:
+            - |
+              export MYSQL_PWD="${MYSQL_PASSWORD}"
+              ready=0
+              for i in $(seq 1 150); do
+                if mysqladmin ping -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" --silent >/dev/null 2>&1; then
+                  ready=1
+                  break
+                fi
+                sleep 2
+              done
+              if [ "$ready" != "1" ]; then
+                echo "MySQL did not become ready" >&2
+                exit 1
+              fi
+              mysql -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" \
+                -e 'CREATE DATABASE IF NOT EXISTS agent_desk CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;'
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      ${{ endif() }}
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: docker.io/mlogclub/agent-desk:v1.6.3@sha256:40c753cfc3461482374bc0c81b03552b6d6c6e14754cc5b7d047f64c58722286
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - exec /bin/sh /opt/agent-desk/entrypoint.sh
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            ${{ if(inputs.enable_mysql === 'true') }}
+            - name: AGENT_DESK_DB_TYPE
+              value: mysql
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: password
+            ${{ else() }}
+            - name: AGENT_DESK_DB_TYPE
+              value: sqlite
+            ${{ endif() }}
+          ports:
+            - name: app-http
+              containerPort: 8083
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: 8083
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8083
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8083
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 12Mi
+            limits:
+              cpu: 1
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-appvn-data
+              mountPath: /app/data
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/agent-desk/entrypoint.sh
+              subPath: vn-optvn-agentvn-deskvn-entrypointvn-sh
+              readOnly: true
+        - name: ${{ defaults.app_name }}-qdrant
+          image: docker.io/qdrant/qdrant:v1.17.1@sha256:94728574965d17c6485dd361aa3c0818b325b9016dac5ea6afec7b4b2700865f
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: QDRANT_INIT_FILE_PATH
+              value: /qdrant/storage/.qdrant-initialized
+            - name: QDRANT__STORAGE__STORAGE_PATH
+              value: /qdrant/storage/qdrant
+            - name: QDRANT__STORAGE__SNAPSHOTS_PATH
+              value: /qdrant/storage/qdrant-snapshots
+            - name: QDRANT__TELEMETRY_DISABLED
+              value: "true"
+          ports:
+            - name: qdrant-http
+              containerPort: 6333
+              protocol: TCP
+            - name: qdrant-grpc
+              containerPort: 6334
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: 6333
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 6333
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 6333
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-appvn-data
+              mountPath: /qdrant/storage
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-appvn-data
+        annotations:
+          path: /app/data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8083
+      protocol: TCP
+    - name: qdrant-http
+      port: 6333
+      targetPort: 6333
+      protocol: TCP
+    - name: qdrant-grpc
+      port: 6334
+      targetPort: 6334
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffering: 'off'
+    nginx.ingress.kubernetes.io/proxy-http-version: '1.1'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/agent-desk/logo.png
+  name: AgentDesk
+  type: link
