@@ -1,0 +1,339 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: drydock
+spec:
+  title: Drydock
+  url: https://getdrydock.com
+  gitRepo: https://github.com/CodesWhat/drydock
+  author: Sealos
+  description: Self-hosted container update monitoring and orchestration controller for Docker hosts, registries, notifications, approvals, and rollback workflows.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/drydock/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/drydock/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/drydock/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - dev-ops
+    - monitor
+  defaults:
+    app_name:
+      type: string
+      value: drydock-${{ random(8) }}
+    app_host:
+      type: string
+      value: drydock-${{ random(8) }}
+    session_secret:
+      type: string
+      value: ${{ random(64) }}
+  inputs:
+    admin_username:
+      description: Username for the Drydock Basic authentication administrator account. Use a non-empty value without colons, leading or trailing spaces, or line breaks.
+      type: string
+      required: true
+    admin_password:
+      description: Password for the Drydock administrator account. Use a password without colon characters; Drydock stores only an argon2id hash of this password.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 自托管的容器更新监控与编排控制器，支持 Docker 主机、镜像仓库、通知、审批和回滚工作流。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/drydock/README_zh.md
+      inputs:
+        admin_username:
+          description: Drydock Basic 认证管理员用户名，请输入非空值，不能包含冒号，且首尾不能有空格或换行符。
+        admin_password:
+          description: Drydock 管理员密码，不能包含冒号。Drydock 仅保存该密码的 argon2id 哈希。
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-optvn-initvn-authvn-sh: |
+    #!/bin/sh
+    set -eu
+    if [ -z "${ADMIN_USERNAME:-}" ]; then
+      echo "admin_username must not be empty" >&2
+      exit 1
+    fi
+    if [ -z "${ADMIN_PASSWORD:-}" ]; then
+      echo "admin_password must not be empty" >&2
+      exit 1
+    fi
+    umask 077
+    exec node /opt/init-auth.mjs
+  vn-optvn-initvn-authvn-mjs: |
+    import { argon2Sync, randomBytes } from "node:crypto";
+    import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+
+    const username = process.env.ADMIN_USERNAME ?? "";
+    const password = process.env.ADMIN_PASSWORD ?? "";
+    if (username.length === 0) {
+      console.error("admin_username must not be empty");
+      process.exit(1);
+    }
+    if (username.trim() !== username || /[\r\n]/.test(username)) {
+      console.error("admin_username must not have leading or trailing spaces or line breaks");
+      process.exit(1);
+    }
+    if (username.includes(":")) {
+      console.error("admin_username must not contain colon characters");
+      process.exit(1);
+    }
+    if (password.length === 0) {
+      console.error("admin_password must not be empty");
+      process.exit(1);
+    }
+    if (password.includes(":")) {
+      console.error("admin_password must not contain colon characters");
+      process.exit(1);
+    }
+
+    const salt = randomBytes(32);
+    const hash = argon2Sync("argon2id", {
+      message: password,
+      nonce: salt,
+      memory: 65536,
+      passes: 3,
+      parallelism: 4,
+      tagLength: 64,
+    });
+    const encoded = [
+      "argon2id",
+      "65536",
+      "3",
+      "4",
+      salt.toString("base64"),
+      hash.toString("base64"),
+    ].join("$");
+    const directory = "/store";
+    const target = directory + "/.drydock-admin.hash";
+    const temporary = target + ".tmp";
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(temporary, encoded + "\n", { mode: 0o600 });
+    chmodSync(temporary, 0o600);
+    renameSync(temporary, target);
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/codeswhat/drydock:1.8.1@sha256:a4f85f4aebc8c5bca92e03b2bad9317c8e5e88bead944b11d9c6920e8b97d552
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/CodesWhat/drydock/blob/v1.8.1/README.md
+    docker-to-sealos.resource-override-source: "Sealos live validation 2026-12-16: 500m / 256Mi completed cold start and authenticated pages but recorded 42/348 throttled CFS periods (12.1%) over 60 seconds, above the 10% limit. Raising the CPU limit to 1 with requests 100m / 25Mi reached Ready in about 3 seconds, recorded 1/12 (8.3%) throttled periods during cold start and 7/453 (1.55%) across cold startup, three login and API rounds, and a 60-second stability window, peaked at 0.405 CPU cores and 140.9Mi cgroup memory, and finished with zero restarts or OOM kills. A 128Mi memory limit OOMKilled the main container during Basic authentication and returned HTTP 503; the 256Mi memory limit with 25Mi requests is the tested minimum. The init container uses requests 50m / 12Mi and limits 500m / 128Mi and completed cold runs successfully."
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: init-auth
+          image: ghcr.io/codeswhat/drydock:1.8.1@sha256:a4f85f4aebc8c5bca92e03b2bad9317c8e5e88bead944b11d9c6920e8b97d552
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /opt/init-auth.sh
+          env:
+            - name: ADMIN_USERNAME
+              value: ${{ inputs.admin_username }}
+            - name: ADMIN_PASSWORD
+              value: ${{ inputs.admin_password }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-store
+              mountPath: /store
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/init-auth.sh
+              subPath: vn-optvn-initvn-authvn-sh
+              readOnly: true
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/init-auth.mjs
+              subPath: vn-optvn-initvn-authvn-mjs
+              readOnly: true
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/codeswhat/drydock:1.8.1@sha256:a4f85f4aebc8c5bca92e03b2bad9317c8e5e88bead944b11d9c6920e8b97d552
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DD_AUTH_BASIC_ADMIN_USER
+              value: ${{ inputs.admin_username }}
+            - name: DD_AUTH_BASIC_ADMIN_HASH__FILE
+              value: /store/.drydock-admin.hash
+            - name: DD_SESSION_SECRET
+              value: ${{ defaults.session_secret }}
+            - name: DD_LOCAL_WATCHER
+              value: 'false'
+            - name: DD_SERVER_TRUSTPROXY
+              value: '1'
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 25Mi
+            limits:
+              cpu: 1
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-store
+              mountPath: /store
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-store
+        annotations:
+          path: /store
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/drydock/logo.png
+  name: Drydock
+  type: link
