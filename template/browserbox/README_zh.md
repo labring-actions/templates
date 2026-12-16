@@ -75,7 +75,7 @@ Sealos 是构建在 Kubernetes 之上的 AI 云操作系统，将应用部署、
 1. 打开 Sealos 应用商店中的 [BrowserBox 模板](https://sealos.io/products/app-store/browserbox) 并点击 **Deploy Now**（立即部署）。
 2. 填写商业或 7 天评估 `license_key`，阅读 DOSAYGO 条款与 BrowserBox 许可证后将 `accept_agreement` 设为 `true`，按需设置 `login_token` 或 `volume_size` 并提交。
 3. 等待约 2-3 分钟完成镜像拉取、`seed-home` 初始化与健康检查；资源就绪后 Sealos 会自动打开 Canvas。
-4. 若未预先填写 `login_token`，在 Canvas 终端中执行 `cat /home/bbuser/.config/dosaygo/bbpro/login.link` 获取首次登录链接，随后从 Sealos 桌面打开 App 入口并携带该令牌访问。
+4. 若未预先填写 `login_token`，在 Canvas 终端中执行 `cat /home/bbuser/.config/dosaygo/bbpro/login.link` 获取首次登录链接，随后将其输出的完整 URL 粘贴到浏览器地址栏中打开。
 
 ## 登录与访问
 
@@ -102,6 +102,10 @@ BrowserBox 要求用户显式同意条款后才能运行。当 `accept_agreement
 ### 许可证校验或地区合规筛查失败
 
 在 Sealos Canvas 中查看容器日志。确认 `${{ defaults.app_name }}` Secret 中的 `license.key` 为 https://browserbox.io/go/cat-sealos?to=truenas 提供的有效 8 组字符密钥且不含多余换行或空格；同时需注意商业许可证校验受出口与合规筛查限制，请使用受支持的全球区域集群（如 `os.sealos.io`）。
+
+### Pod 反复重启且日志出现 `could not build server_names_hash`
+
+内部 Nginx 因主机名过长而启动失败。最长的主机名为 `bbx-<8 位字符>-devtools.<SEALOS_CLOUD_DOMAIN>`；集群域名过长时仍可能超出限制。请让集群管理员改用更短的域名。
 
 ### 页面返回 HTTP 421 或音频/文档子页面无法加载
 

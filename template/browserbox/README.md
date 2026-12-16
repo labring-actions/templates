@@ -75,7 +75,7 @@ Sealos is an AI-assisted cloud operating system built on Kubernetes that combine
 1. Open the [BrowserBox template](https://sealos.io/products/app-store/browserbox) in the Sealos App Store and click **Deploy Now**.
 2. Enter your commercial or 7-day evaluation `license_key`, review the DOSAYGO Terms and BrowserBox License, set `accept_agreement` to `true`, optionally provide a `login_token` or custom `volume_size`, and submit the form.
 3. Wait 2-3 minutes for the image pull, `seed-home` initialization, and startup probe to complete; Sealos opens Canvas once the resources are created.
-4. Retrieve your generated login URL (if you left `login_token` empty) from the container terminal in Canvas (`cat /home/bbuser/.config/dosaygo/bbpro/login.link`), then open the App entry from the Sealos desktop with that token.
+4. Retrieve your generated login URL (if you left `login_token` empty) from the container terminal in Canvas (`cat /home/bbuser/.config/dosaygo/bbpro/login.link`), then paste the complete URL it prints into your browser's address bar.
 
 ## Login and Access
 
@@ -102,6 +102,10 @@ Review https://dosaygo.com/terms.txt and https://github.com/BrowserBox/BrowserBo
 ### License Certification or Regional Screening Failure
 
 Check the Pod logs in Sealos Canvas for license validation messages. Ensure `license.key` in the `${{ defaults.app_name }}` Secret contains an active 8-group (`XXXX-XXXX-...`) license or 7-day evaluation key from https://browserbox.io/go/cat-sealos?to=truenas with no trailing whitespace. Note that commercial license certification enforces US embargo/sanctions screening; deploy on an eligible global Sealos region (`os.sealos.io`).
+
+### Pod Restarts and the Log Shows `could not build server_names_hash`
+
+The internal Nginx failed because a hostname is too long. The longest one is `bbx-<8 characters>-devtools.<SEALOS_CLOUD_DOMAIN>`; a very long cluster domain can still exceed the limit. Ask your cluster administrator for a shorter domain.
 
 ### HTTP 421 Misdirected Request or Missing Audio/Docs Frames
 
