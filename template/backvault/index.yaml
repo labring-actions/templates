@@ -1,0 +1,219 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: backvault
+spec:
+  title: Backvault
+  url: https://github.com/arthurr0/backvault
+  gitRepo: https://github.com/arthurr0/backvault
+  author: Sealos
+  description: Self-hosted backup manager for databases, files, SSH hosts, and Docker volumes with scheduled runs, verification, restore, and a single-binary admin panel.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/backvault/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/backvault/logo.svg
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/backvault/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - storage
+    - dev-ops
+  defaults:
+    app_name:
+      type: string
+      value: backvault-${{ random(8) }}
+    app_host:
+      type: string
+      value: backvault-${{ random(8) }}
+    metrics_token:
+      type: string
+      value: ${{ random(64) }}
+  i18n:
+    zh:
+      description: 自托管备份管理平台，支持数据库、文件、SSH 主机和 Docker 卷的定时备份、校验、恢复及单二进制管理面板。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/backvault/README_zh.md
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/arthurr0/backvault:0.3.0@sha256:bdb91e65fb311462e49a19e566099749ae9fd7aab1c5bc2b65d4c62982aa2432
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/arthurr0/backvault/blob/v0.3.0/deploy/docker-compose.yml
+    docker-to-sealos.resource-override-source: "Sealos live validation on 2026-12-17 completed first-admin setup, source and destination creation, a 100 B zstd backup, artifact verification, restore to /data/final-restore, Pod replacement with preserved data, and authenticated login after replacement. The 500m CPU / 128Mi memory candidate was OOMKilled during login with exit code 137; the passing profile uses requests of 50m CPU / 25Mi memory and limits of 500m CPU / 256Mi memory. A 96.4-second 60-sample stability window recorded 0.022 CPU core peak, 75.1Mi memory peak, 0/141 throttled CFS periods, zero OOM kills, zero restarts, and continuous readiness."
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/arthurr0/backvault:0.3.0@sha256:bdb91e65fb311462e49a19e566099749ae9fd7aab1c5bc2b65d4c62982aa2432
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: BACKVAULT_BASE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: BACKVAULT_DATA_DIR
+              value: /data
+            - name: BACKVAULT_LISTEN
+              value: :8080
+            - name: BACKVAULT_LOG_LEVEL
+              value: info
+            - name: BACKVAULT_LOG_FORMAT
+              value: json
+            - name: BACKVAULT_METRICS_TOKEN
+              value: ${{ defaults.metrics_token }}
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffering: 'off'
+    nginx.ingress.kubernetes.io/proxy-http-version: '1.1'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/backvault/logo.svg
+  name: Backvault
+  type: link
