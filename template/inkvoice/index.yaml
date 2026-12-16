@@ -1,0 +1,241 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: inkvoice
+spec:
+  title: Inkvoice
+  url: https://inkvoice.app
+  gitRepo: https://github.com/pigontech/inkvoice
+  author: Sealos
+  description: Self-hosted open-source invoicing for freelancers and small teams, with invoices, quotes, online payments, expenses, multi-currency, reports, and single-file SQLite storage.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/inkvoice/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/inkvoice/logo.svg
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/inkvoice/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+    - backend
+  defaults:
+    app_name:
+      type: string
+      value: inkvoice-${{ random(8) }}
+    app_host:
+      type: string
+      value: inkvoice-${{ random(8) }}
+    jwt_secret:
+      type: string
+      value: ${{ random(64) }}
+  inputs:
+    admin_username:
+      description: Initial Inkvoice Owner username (ADMIN_USER), used only when the SQLite database is first created. Use a non-empty username without leading or trailing whitespace.
+      type: string
+      required: true
+    admin_password:
+      description: Initial Inkvoice Owner password (ADMIN_PASS), used only on first start when the SQLite database is created. Use a non-empty password other than the rejected default changeme; at least 12 characters matches Inkvoice's later password-change rules.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 面向自由职业者和小型团队的开源自托管开票系统，支持发票、报价、在线收款、费用、多币种、报表与单文件 SQLite 存储。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/inkvoice/README_zh.md
+      inputs:
+        admin_username:
+          description: 首次创建 SQLite 数据库时使用的 Inkvoice Owner 管理员用户名（ADMIN_USER）。请输入非空用户名，且首尾不能包含空白字符。
+        admin_password:
+          description: 首次启动并创建 SQLite 数据库时使用的 Inkvoice Owner 管理员密码（ADMIN_PASS）。请使用非空密码，不能使用被拒绝的默认值 changeme；建议至少 12 个字符，以便与后续修改密码规则一致。
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/pigontech/inkvoice:0.6.1@sha256:5ed2fedecbcb6a5446b5464604a1aac7824fad70e81b1d3b5ab9196cbf685a13
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/pigontech/inkvoice/blob/v0.6.1/docker-compose.yml
+    docker-to-sealos.resource-override-source: "Live Sealos validation on 2026-12-16: 500m CPU failed cold-start headroom at 0.490 cores; 1 CPU/128Mi passed with 0.326 core peak, 0.29% CFS throttling, 53.9Mi peak memory, zero OOM kills, zero restarts, and zero readiness flaps across login, customer, product, invoice, and dashboard actions plus a 60-second stability window."
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/pigontech/inkvoice:0.6.1@sha256:5ed2fedecbcb6a5446b5464604a1aac7824fad70e81b1d3b5ab9196cbf685a13
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ADMIN_USER
+              value: ${{ inputs.admin_username }}
+            - name: ADMIN_PASS
+              value: ${{ inputs.admin_password }}
+            - name: JWT_SECRET
+              value: ${{ defaults.jwt_secret }}
+            - name: DATABASE_PATH
+              value: /app/data/invoice.db
+            - name: NODE_ENV
+              value: production
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: '3000'
+            - name: PUBLIC_BASE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: COOKIE_SECURE
+              value: 'true'
+            - name: ENABLE_HSTS
+              value: 'true'
+            - name: TRUST_PROXY
+              value: private
+            - name: DEMO_MODE
+              value: 'false'
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 12Mi
+            limits:
+              cpu: 1
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-appvn-data
+              mountPath: /app/data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-appvn-data
+        annotations:
+          path: /app/data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/inkvoice/logo.svg
+  name: Inkvoice
+  type: link
