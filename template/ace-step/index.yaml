@@ -4,10 +4,10 @@ metadata:
   name: ace-step
 spec:
   title: 'ACE-Step 1.5'
-  url: 'https://ace-step.github.io/'
-  gitRepo: 'https://github.com/ace-step/ACE-Step'
+  url: 'https://ace-step.github.io/ace-step-v1.5.github.io/'
+  gitRepo: 'https://github.com/ACE-Music/ACE-Step-1.5'
   author: 'ACE-Step'
-  description: 'Open-source music generation AI. Commercial-grade quality, under 2s per song on A100. Supports text-to-music, cover generation, repainting, LoRA training, and 50+ languages.'
+  description: 'Generate music from descriptions and lyrics on CPU with ACE-Step 1.5 Turbo. Start with a short clip in Gradio or use the REST API.'
   readme: 'https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/ace-step/README.md'
   icon: 'https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/ace-step/logo.svg'
   screenshots:
@@ -16,9 +16,13 @@ spec:
   locale: en
   i18n:
     zh:
-      title: 'ACE-Step 1.5'
-      description: '开源音乐生成AI。商业级质量，A100上每首歌不到2秒。支持文本生成音乐、翻唱、重绘、LoRA训练，支持50+语言。'
+      description: '使用 ACE-Step 1.5 Turbo 在 CPU 上根据描述和歌词生成音乐。支持 Gradio 网页和 REST API，建议先生成短片段。'
       readme: 'https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/ace-step/README_zh.md'
+      inputs:
+        startup_mode:
+          description: '选择 gradio 启动网页，或选择 api 启动 REST API。'
+        init_service:
+          description: '启动时加载模型。关闭后可在网页手动初始化，API 会在首次生成时加载。模型约 10 GB，容器重建后需重新下载。'
   categories:
     - ai
   defaults:
@@ -28,59 +32,16 @@ spec:
     app_host:
       type: string
       value: ace-step-${{ random(8) }}
-    api_host:
-      type: string
-      value: ace-step-api-${{ random(8) }}
   inputs:
-    gpu_count:
-      description: 'Number of GPUs (NVIDIA)'
-      type: string
-      default: '1'
-      required: true
-    cpu_limit:
-      description: 'CPU limit (millicores, e.g. 4000 = 4 cores)'
-      type: string
-      default: '4000'
-      required: false
-    memory_limit:
-      description: 'Memory limit (MiB)'
-      type: string
-      default: '16384'
-      required: false
-    volume_size:
-      description: 'Model storage size in GiB (checkpoints ~20GB)'
-      type: string
-      default: '30'
-      required: true
-    output_volume_size:
-      description: 'Output storage size in GiB (generated audio files)'
-      type: string
-      default: '10'
-      required: false
     startup_mode:
-      description: 'Startup mode: gradio (Web UI on port 7860) or api (REST API server on port 8001)'
+      description: 'Choose gradio for the web UI or api for the REST API.'
       type: string
       default: 'gradio'
       required: true
-    llm_backend:
-      description: 'LLM backend: vllm (recommended for >=24GB VRAM) or pt (PyTorch, lower VRAM)'
-      type: string
-      default: 'pt'
-      required: false
     init_service:
-      description: 'Auto-initialize models on startup (true/false). Set false to defer to UI button.'
-      type: string
+      description: 'Load models on startup, or defer to manual initialization in Gradio or the first API generation. Each new container downloads about 10 GB of model files.'
+      type: boolean
       default: 'true'
-      required: false
-    dit_model:
-      description: 'DiT model config: acestep-v15-turbo (fast) or acestep-v15 (quality)'
-      type: string
-      default: 'acestep-v15-turbo'
-      required: false
-    lm_model:
-      description: 'LM model: acestep-5Hz-lm-4B (best quality, >=24GB) / acestep-5Hz-lm-1.7B / acestep-5Hz-lm-0.6B (low VRAM)'
-      type: string
-      default: 'acestep-5Hz-lm-1.7B'
       required: false
 ---
 apiVersion: apps/v1
@@ -88,12 +49,12 @@ kind: StatefulSet
 metadata:
   name: ${{ defaults.app_name }}
   annotations:
-    originImageName: ghcr.io/ace-step/ace-step-1.5:v0.1.0
+    originImageName: ghcr.io/ace-music/ace-step-1.5:0.1.8
     deploy.cloud.sealos.io/minReplicas: '1'
     deploy.cloud.sealos.io/maxReplicas: '1'
   labels:
-    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
     app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
 spec:
   replicas: 1
   revisionHistoryLimit: 1
@@ -109,29 +70,63 @@ spec:
     spec:
       terminationGracePeriodSeconds: 30
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: ${{ defaults.app_name }}
-          image: ghcr.io/ace-step/ace-step-1.5:v0.1.0
+          image: ghcr.io/ace-music/ace-step-1.5:0.1.8
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
           env:
             - name: ACESTEP_MODE
               value: '${{ inputs.startup_mode }}'
-            - name: GRADIO_SERVER_NAME
-              value: '0.0.0.0'
-            - name: GRADIO_PORT
-              value: '7860'
+            - name: ACESTEP_DEVICE
+              value: cpu
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: void
+            - name: CUDA_VISIBLE_DEVICES
+              value: ''
+            - name: ACESTEP_CONFIG_PATH
+              value: acestep-v15-turbo
+            - name: ACESTEP_INIT_LLM
+              value: 'false'
+            - name: ACESTEP_LM_MODEL_PATH
+              value: ''
+            - name: ACESTEP_INIT_SERVICE
+              value: '${{ inputs.init_service }}'
+            - name: ACESTEP_NO_INIT
+              ${{ if(inputs.init_service === 'false') }}
+              value: 'true'
+              ${{ else() }}
+              value: 'false'
+              ${{ endif() }}
+            ${{ if(inputs.startup_mode === 'api') }}
             - name: ACESTEP_API_HOST
               value: '0.0.0.0'
             - name: ACESTEP_API_PORT
               value: '8001'
+            - name: ACESTEP_USE_FLASH_ATTENTION
+              value: 'false'
+            - name: ACESTEP_TMPDIR
+              value: /app/gradio_outputs
+            ${{ else() }}
+            - name: GRADIO_SERVER_NAME
+              value: '0.0.0.0'
+            - name: GRADIO_PORT
+              value: '7860'
             - name: ACESTEP_LLM_BACKEND
-              value: '${{ inputs.llm_backend }}'
-            - name: ACESTEP_INIT_SERVICE
-              value: '${{ inputs.init_service }}'
-            - name: ACESTEP_CONFIG_PATH
-              value: '${{ inputs.dit_model }}'
-            - name: ACESTEP_LM_MODEL_PATH
-              value: '${{ inputs.lm_model }}'
+              value: pt
+            - name: ACESTEP_EXTRA_ARGS
+              value: '--device cpu --init_llm false --use_flash_attention false --batch_size 1'
+            ${{ endif() }}
+            - name: UV_NO_SYNC
+              value: '1'
+            - name: OMP_NUM_THREADS
+              value: '2'
             - name: TOKENIZERS_PARALLELISM
               value: 'false'
           ports:
@@ -141,43 +136,79 @@ spec:
             - containerPort: 8001
               name: api
               protocol: TCP
+          startupProbe:
+            httpGet:
+              ${{ if(inputs.startup_mode === 'api') }}
+              path: /health
+              port: api
+              ${{ else() }}
+              path: /
+              port: gradio
+              ${{ endif() }}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              ${{ if(inputs.startup_mode === 'api') }}
+              path: /health
+              port: api
+              ${{ else() }}
+              path: /
+              port: gradio
+              ${{ endif() }}
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              ${{ if(inputs.startup_mode === 'api') }}
+              path: /health
+              port: api
+              ${{ else() }}
+              path: /
+              port: gradio
+              ${{ endif() }}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
           resources:
             requests:
-              cpu: 500m
-              memory: 4096Mi
-              nvidia.com/gpu: '${{ inputs.gpu_count }}'
+              cpu: 400m
+              memory: 1638Mi
+              ephemeral-storage: 10Gi
             limits:
-              cpu: ${{ inputs.cpu_limit }}m
-              memory: ${{ inputs.memory_limit }}Mi
-              nvidia.com/gpu: '${{ inputs.gpu_count }}'
+              cpu: '4'
+              memory: 16384Mi
+              ephemeral-storage: 20Gi
           volumeMounts:
-            - name: vn-checkpoints
-              mountPath: /app/checkpoints
-            - name: vn-outputs
+            - name: vn-appvn-gradiovn-outputs
               mountPath: /app/gradio_outputs
+            - name: vn-devvn-shm
+              mountPath: /dev/shm
   volumeClaimTemplates:
     - metadata:
         annotations:
-          path: /app/checkpoints
-          value: '${{ inputs.volume_size }}'
-        name: vn-checkpoints
+          path: /app/gradio_outputs
+          value: '1'
+        name: vn-appvn-gradiovn-outputs
       spec:
         accessModes:
           - ReadWriteOnce
         resources:
           requests:
-            storage: ${{ inputs.volume_size }}Gi
+            storage: 1Gi
     - metadata:
         annotations:
-          path: /app/gradio_outputs
-          value: '${{ inputs.output_volume_size }}'
-        name: vn-outputs
+          path: /dev/shm
+          value: '1'
+        name: vn-devvn-shm
       spec:
         accessModes:
           - ReadWriteOnce
         resources:
           requests:
-            storage: ${{ inputs.output_volume_size }}Gi
+            storage: 1Gi
 
 ---
 apiVersion: v1
@@ -185,6 +216,7 @@ kind: Service
 metadata:
   name: ${{ defaults.app_name }}
   labels:
+    app: ${{ defaults.app_name }}
     cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
 spec:
   ports:
@@ -205,11 +237,12 @@ kind: Ingress
 metadata:
   name: ${{ defaults.app_name }}
   labels:
+    app: ${{ defaults.app_name }}
     cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
     cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
   annotations:
     kubernetes.io/ingress.class: nginx
-    nginx.ingress.kubernetes.io/proxy-body-size: 128m
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
     nginx.ingress.kubernetes.io/server-snippet: |
       client_header_buffer_size 64k;
       large_client_header_buffers 4 128k;
@@ -217,15 +250,15 @@ metadata:
     nginx.ingress.kubernetes.io/backend-protocol: HTTP
     nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
     nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
-    nginx.ingress.kubernetes.io/proxy-send-timeout: '600'
-    nginx.ingress.kubernetes.io/proxy-read-timeout: '600'
-    nginx.ingress.kubernetes.io/proxy-connect-timeout: '60'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
     nginx.ingress.kubernetes.io/configuration-snippet: |
       if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
         expires 30d;
         add_header Cache-Control "public";
       }
 spec:
+  ingressClassName: nginx
   rules:
     - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
       http:
@@ -236,48 +269,14 @@ spec:
               service:
                 name: ${{ defaults.app_name }}
                 port:
+                  ${{ if(inputs.startup_mode === 'api') }}
+                  number: 8001
+                  ${{ else() }}
                   number: 7860
+                  ${{ endif() }}
   tls:
     - hosts:
         - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
-      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
-
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: ${{ defaults.app_name }}-api
-  labels:
-    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
-    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.api_host }}
-  annotations:
-    kubernetes.io/ingress.class: nginx
-    nginx.ingress.kubernetes.io/proxy-body-size: 128m
-    nginx.ingress.kubernetes.io/server-snippet: |
-      client_header_buffer_size 64k;
-      large_client_header_buffers 4 128k;
-    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
-    nginx.ingress.kubernetes.io/backend-protocol: HTTP
-    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
-    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
-    nginx.ingress.kubernetes.io/proxy-send-timeout: '600'
-    nginx.ingress.kubernetes.io/proxy-read-timeout: '600'
-    nginx.ingress.kubernetes.io/proxy-connect-timeout: '60'
-spec:
-  rules:
-    - host: ${{ defaults.api_host }}.${{ SEALOS_CLOUD_DOMAIN }}
-      http:
-        paths:
-          - pathType: Prefix
-            path: /
-            backend:
-              service:
-                name: ${{ defaults.app_name }}
-                port:
-                  number: 8001
-  tls:
-    - hosts:
-        - ${{ defaults.api_host }}.${{ SEALOS_CLOUD_DOMAIN }}
       secretName: ${{ SEALOS_CERT_SECRET_NAME }}
 
 ---
@@ -286,10 +285,15 @@ kind: App
 metadata:
   name: ${{ defaults.app_name }}
   labels:
+    app: ${{ defaults.app_name }}
     cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
 spec:
   data:
+    ${{ if(inputs.startup_mode === 'api') }}
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}/docs
+    ${{ else() }}
     url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+    ${{ endif() }}
   displayType: normal
   icon: 'https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/ace-step/logo.svg'
   name: 'ACE-Step 1.5'
