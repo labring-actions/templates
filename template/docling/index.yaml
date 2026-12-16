@@ -24,17 +24,49 @@ spec:
     app_name:
       type: string
       value: docling-${{ random(8) }}
+  inputs:
+    enable_s3_storage:
+      description: Store conversion artifacts in a private Sealos ObjectStorageBucket and return presigned URLs. Clear returns results inline or as an archive.
+      type: boolean
+      default: 'false'
+      required: false
   i18n:
     zh:
       description: 文档转换 API 与网页调试台，可将 PDF、Office 文件、图片和 HTML 转换为结构化 Markdown、JSON 或 HTML。
       readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/docling/README_zh.md
+      inputs:
+        enable_s3_storage:
+          description: 将转换产物存入私有 Sealos ObjectStorageBucket 并返回预签名链接。关闭时以内联响应或压缩包返回结果。
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+---
+${{ else() }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-storage-mode
+  labels:
+    app: ${{ defaults.app_name }}-storage-mode
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage-mode
+data:
+  storageMode: local
+---
+${{ endif() }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: ${{ defaults.app_name }}
   annotations:
-    originImageName: ghcr.io/docling-project/docling-serve-cpu:v1.39.0
+    originImageName: ghcr.io/docling-project/docling-serve-cpu:v1.43.0
     deploy.cloud.sealos.io/minReplicas: '1'
     deploy.cloud.sealos.io/maxReplicas: '1'
   labels:
@@ -63,7 +95,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: ${{ defaults.app_name }}
-          image: ghcr.io/docling-project/docling-serve-cpu:v1.39.0
+          image: ghcr.io/docling-project/docling-serve-cpu:v1.43.0
           imagePullPolicy: IfNotPresent
           env:
             - name: DOCLING_SERVE_ENABLE_UI
@@ -76,6 +108,48 @@ spec:
               value: /models/cache
             - name: TZ
               value: Asia/Shanghai
+            - name: PYTHONWARNINGS
+              value: ignore:Mean of empty slice:RuntimeWarning,ignore:All-NaN slice encountered:RuntimeWarning
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: DOCLING_SERVE_ARTIFACT_STORAGE_ENABLED
+              value: 'true'
+            - name: DOCLING_SERVE_ARTIFACT_STORAGE_BACKEND
+              value: s3
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: DOCLING_SERVE_ARTIFACT_STORAGE_ENDPOINT
+              value: $(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: DOCLING_SERVE_ARTIFACT_STORAGE_REGION
+              value: us-east-1
+            - name: DOCLING_SERVE_ARTIFACT_STORAGE_BUCKET
+              value: $(S3_BUCKET)
+            - name: DOCLING_SERVE_ARTIFACT_STORAGE_ACCESS_KEY
+              value: $(S3_ACCESS_KEY_ID)
+            - name: DOCLING_SERVE_ARTIFACT_STORAGE_SECRET_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            ${{ else() }}
+            # Local inline result mode: storage_mode: local; presigned URLs disabled.
+            - name: DOCLING_SERVE_ARTIFACT_STORAGE_ENABLED
+              value: 'false'
+            ${{ endif() }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -87,10 +161,10 @@ spec:
               protocol: TCP
           resources:
             requests:
-              cpu: 10m
+              cpu: 300m
               memory: 204Mi
             limits:
-              cpu: 100m
+              cpu: '3'
               memory: 2048Mi
           startupProbe:
             httpGet:
