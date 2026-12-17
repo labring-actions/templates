@@ -1,6 +1,6 @@
 # 在 Sealos 上部署和托管 BrowserBox
 
-BrowserBox 是一款商业远程浏览器隔离软件，在容器内运行 Chromium，并通过 HTTPS 将渲染画面、音频、文档预览与 DevTools 串流到本地浏览器。本模板以单副本持久化、自带许可证（BYOL）方式在 Sealos Cloud 上部署 BrowserBox `21.1.2`。
+BrowserBox 是一款商业远程浏览器隔离软件，在容器内运行 Chromium，并通过 HTTPS 将渲染画面、音频、文档预览与 DevTools 串流到本地浏览器。本模板以单副本持久化、自带许可证（BYOL）方式在 Sealos Cloud 上部署 BrowserBox `21.1.4`。
 
 ![BrowserBox 隔离浏览器界面](https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/browserbox/website-screenshot.webp)
 
@@ -36,7 +36,7 @@ BrowserBox 容器镜像自带运行所需的完整组件，无需额外数据库
 **架构组件：**
 
 - **许可证 Secret**：保存 `license.key`（只读挂载至 `/run/browserbox-secrets/license.key`）以及可选的 `login-token`（注入 `LOGIN_TOKEN`）。
-- **BrowserBox StatefulSet**：单副本运行 `ghcr.io/browserbox/browserbox:21.1.2@sha256:b115f1dee7a9b3339f097deddafa562f801c8fc336df0c467aab0db7bab0f337`，配置 `PORT=8080`、`BBX_TLS_MODE=external` 与 `BBX_SUDOLESS=true`。
+- **BrowserBox StatefulSet**：单副本运行 `ghcr.io/browserbox/browserbox:21.1.4@sha256:b29fd2990dd98d9eb6bb10071953bf01079f518f1a208efa0749f84f9f4c1078`，配置 `PORT=8080`、`BBX_TLS_MODE=external` 与 `BBX_SUDOLESS=true`。
 - **初始化容器（`seed-home`）**：在空持久卷首次挂载时复制 `/home/bbuser` 初始目录（含 `/home/bbuser/.config/dosaygo/bbpro/chai` 文档预览资源）并设置 `1000:1000` 属主。
 - **持久卷（`vn-homevn-bbuser`）**：`ReadWriteOnce` 持久卷（默认 `10Gi`），挂载至 `/home/bbuser` 以持久化配置文件与首次生成的 `login.link`。
 - **Service 与四路 Ingress**：ClusterIP `8080` 端口配合四个单级子域名 HTTPS Ingress（`main`、`-audio`、`-docs`、`-devtools`），配置 `3600s` WebSocket 超时与 `100m` 上传限制。
@@ -44,7 +44,7 @@ BrowserBox 容器镜像自带运行所需的完整组件，无需额外数据库
 
 **配置：**
 
-- **镜像与摘要**：`ghcr.io/browserbox/browserbox:21.1.2@sha256:b115f1dee7a9b3339f097deddafa562f801c8fc336df0c467aab0db7bab0f337`，拉取策略为 `IfNotPresent`。
+- **镜像与摘要**：`ghcr.io/browserbox/browserbox:21.1.4@sha256:b29fd2990dd98d9eb6bb10071953bf01079f518f1a208efa0749f84f9f4c1078`，拉取策略为 `IfNotPresent`。
 - **端口与 TLS**：内部 Nginx 监听 `8080`（`BBX_TLS_MODE=external`），由 Sealos Ingress 为 `BBX_SERVICE_HOSTS` 中的四个域名终结 TLS。
 - **无 sudo 与容器 `/dev/shm` 模式**：`BBX_SUDOLESS=true` 跳过特权优先级调整；模板不配置 `emptyDir`，BrowserBox 在容器环境下自动启用 `--disable-dev-shm-usage`。
 - **商业 BYOL 输入项**：`license_key`（必填）、`accept_agreement`（默认 `"false"`，阅读条款后改为 `"true"`）、`login_token`（可选 32-128 位十六进制令牌）、`volume_size`（默认 `"10"` GiB）。
@@ -103,9 +103,9 @@ BrowserBox 要求用户显式同意条款后才能运行。当 `accept_agreement
 
 在 Sealos Canvas 中查看容器日志。确认 `${{ defaults.app_name }}` Secret 中的 `license.key` 为 https://browserbox.io/go/cat-sealos?to=truenas 提供的有效 8 组字符密钥且不含多余换行或空格；同时需注意商业许可证校验受出口与合规筛查限制，请使用受支持的全球区域集群（如 `os.sealos.io`）。
 
-### Pod 反复重启且日志出现 `could not build server_names_hash`
+### Pod 反复重启且日志出现 `could not build server_names_hash`（BrowserBox 21.1.2 及更早版本）
 
-内部 Nginx 因主机名过长而启动失败。最长的主机名为 `bbx-<8 位字符>-devtools.<SEALOS_CLOUD_DOMAIN>`；集群域名过长时仍可能超出限制。请让集群管理员改用更短的域名。
+BrowserBox 21.1.2 及更早版本在主机名超过 46 个字符时，内部 Nginx 无法启动。本模板使用 21.1.4，不会因主机名过长而停止。若您把镜像改回 21.1.2 或更早版本，请改用 21.1.4 及以后的版本，或使用更短的集群域名。
 
 ### 页面返回 HTTP 421 或音频/文档子页面无法加载
 
@@ -119,4 +119,4 @@ BrowserBox 内部 Nginx 会拒绝未列入 `BBX_SERVICE_HOSTS` 的 `Host` 请求
 
 ## 许可证
 
-BrowserBox（`ghcr.io/browserbox/browserbox:21.1.2`）为商业软件，受 [BrowserBox 许可证](https://github.com/BrowserBox/BrowserBox/blob/main/LICENSE.md) 与 [DOSAYGO 条款](https://dosaygo.com/terms.txt) 约束，运行容器需要有效商业或 7 天评估密钥。本 Sealos 模板文件（`index.yaml` 与说明文档）遵循模板仓库许可证发布。
+BrowserBox（`ghcr.io/browserbox/browserbox:21.1.4`）为商业软件，受 [BrowserBox 许可证](https://github.com/BrowserBox/BrowserBox/blob/main/LICENSE.md) 与 [DOSAYGO 条款](https://dosaygo.com/terms.txt) 约束，运行容器需要有效商业或 7 天评估密钥。本 Sealos 模板文件（`index.yaml` 与说明文档）遵循模板仓库许可证发布。

@@ -1,6 +1,6 @@
 # Deploy and Host BrowserBox on Sealos
 
-BrowserBox is commercial remote browser isolation software that runs Chromium inside a container and streams rendered pixels, audio, document previews, and DevTools to your local browser over HTTPS. This template runs BrowserBox `21.1.2` as a persistent, single-replica Bring-Your-Own-License (BYOL) deployment on Sealos Cloud.
+BrowserBox is commercial remote browser isolation software that runs Chromium inside a container and streams rendered pixels, audio, document previews, and DevTools to your local browser over HTTPS. This template runs BrowserBox `21.1.4` as a persistent, single-replica Bring-Your-Own-License (BYOL) deployment on Sealos Cloud.
 
 ![BrowserBox isolated browser](https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/browserbox/website-screenshot.webp)
 
@@ -36,7 +36,7 @@ BrowserBox runs self-contained inside its pinned container image with no externa
 **Architecture Components:**
 
 - **License Secret**: Stores `license.key` (mounted read-only at `/run/browserbox-secrets/license.key`) and optional `login-token` for `LOGIN_TOKEN`.
-- **BrowserBox StatefulSet**: Single replica running `ghcr.io/browserbox/browserbox:21.1.2@sha256:b115f1dee7a9b3339f097deddafa562f801c8fc336df0c467aab0db7bab0f337` with `PORT=8080`, `BBX_TLS_MODE=external`, and `BBX_SUDOLESS=true`.
+- **BrowserBox StatefulSet**: Single replica running `ghcr.io/browserbox/browserbox:21.1.4@sha256:b29fd2990dd98d9eb6bb10071953bf01079f518f1a208efa0749f84f9f4c1078` with `PORT=8080`, `BBX_TLS_MODE=external`, and `BBX_SUDOLESS=true`.
 - **Seed Init Container (`seed-home`)**: Seeds `/home/bbuser` on an empty persistent volume (including `/home/bbuser/.config/dosaygo/bbpro/chai` document-viewer assets) and sets `1000:1000` ownership.
 - **Persistent Volume (`vn-homevn-bbuser`)**: `ReadWriteOnce` volume (`10Gi` default) mounted at `/home/bbuser` for browser profiles, viewer assets, and the generated `login.link`.
 - **Service and Four Ingress Hosts**: ClusterIP port `8080` fronted by four single-level Sealos HTTPS Ingress objects (`main`, `-audio`, `-docs`, `-devtools`) with WebSocket timeouts (`3600s`) and `100m` upload limit.
@@ -44,7 +44,7 @@ BrowserBox runs self-contained inside its pinned container image with no externa
 
 **Configuration:**
 
-- **Image and digest**: `ghcr.io/browserbox/browserbox:21.1.2@sha256:b115f1dee7a9b3339f097deddafa562f801c8fc336df0c467aab0db7bab0f337` with `IfNotPresent` pull policy.
+- **Image and digest**: `ghcr.io/browserbox/browserbox:21.1.4@sha256:b29fd2990dd98d9eb6bb10071953bf01079f518f1a208efa0749f84f9f4c1078` with `IfNotPresent` pull policy.
 - **Ports and TLS**: Internal Nginx listener on port `8080` (`BBX_TLS_MODE=external`); Sealos Ingress terminates TLS across all four hostnames in `BBX_SERVICE_HOSTS`.
 - **Sudo-free and container `/dev/shm` mode**: `BBX_SUDOLESS=true` skips host priority mutations cleanly; no `emptyDir` volume is attached because BrowserBox passes `--disable-dev-shm-usage` automatically inside containers.
 - **Commercial BYOL inputs**: `license_key` (required), `accept_agreement` (`"false"` by default; set `"true"` only after accepting terms), `login_token` (optional 32-128 hex chars), and `volume_size` (`"10"` GiB default).
@@ -103,9 +103,9 @@ Review https://dosaygo.com/terms.txt and https://github.com/BrowserBox/BrowserBo
 
 Check the Pod logs in Sealos Canvas for license validation messages. Ensure `license.key` in the `${{ defaults.app_name }}` Secret contains an active 8-group (`XXXX-XXXX-...`) license or 7-day evaluation key from https://browserbox.io/go/cat-sealos?to=truenas with no trailing whitespace. Note that commercial license certification enforces US embargo/sanctions screening; deploy on an eligible global Sealos region (`os.sealos.io`).
 
-### Pod Restarts and the Log Shows `could not build server_names_hash`
+### Pod Restarts and the Log Shows `could not build server_names_hash` (BrowserBox 21.1.2 and earlier)
 
-The internal Nginx failed because a hostname is too long. The longest one is `bbx-<8 characters>-devtools.<SEALOS_CLOUD_DOMAIN>`; a very long cluster domain can still exceed the limit. Ask your cluster administrator for a shorter domain.
+BrowserBox 21.1.2 and earlier could not start its internal Nginx when a hostname was longer than 46 characters. This template uses 21.1.4, which does not stop on long host names. If you changed the image to 21.1.2 or an earlier version, use a version from 21.1.4 on, or a shorter cluster domain.
 
 ### HTTP 421 Misdirected Request or Missing Audio/Docs Frames
 
@@ -119,4 +119,4 @@ BrowserBox's internal Nginx listener rejects unrecognized `Host` headers with HT
 
 ## License
 
-BrowserBox (`ghcr.io/browserbox/browserbox:21.1.2`) is commercial software governed by the [BrowserBox License](https://github.com/BrowserBox/BrowserBox/blob/main/LICENSE.md) and [DOSAYGO Terms](https://dosaygo.com/terms.txt); a paid license or 7-day evaluation key is required to run the container. This Sealos template manifest (`index.yaml` and documentation) is contributed under the Sealos templates repository license.
+BrowserBox (`ghcr.io/browserbox/browserbox:21.1.4`) is commercial software governed by the [BrowserBox License](https://github.com/BrowserBox/BrowserBox/blob/main/LICENSE.md) and [DOSAYGO Terms](https://dosaygo.com/terms.txt); a paid license or 7-day evaluation key is required to run the container. This Sealos template manifest (`index.yaml` and documentation) is contributed under the Sealos templates repository license.
