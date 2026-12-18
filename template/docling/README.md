@@ -6,7 +6,7 @@ Docling Serve is the HTTP service and web playground for Docling, an open-source
 
 ## About Hosting Docling
 
-Docling Serve runs as one StatefulSet with the official `ghcr.io/docling-project/docling-serve-cpu:v1.43.0` image. The HTTP server listens on port `5001`, serves the interactive playground at `/ui`, publishes its OpenAPI page at `/docs`, and exposes synchronous and asynchronous conversion endpoints. The App card opens the playground directly.
+Docling Serve runs as one StatefulSet with the official `ghcr.io/docling-project/docling-serve-cpu:v1.43.0@sha256:1e16b2a58b0c54aece1b2fbed1f6fa6c9934d6b35222fd4678dd4f92aaecb731` image. The HTTP server listens on port `5001`, serves the interactive playground at `/ui`, publishes its OpenAPI page at `/docs`, and exposes synchronous and asynchronous conversion endpoints. The App card opens the playground directly.
 
 The default deployment `enable_s3_storage=false` returns conversion results inline or as a generated archive. Setting `enable_s3_storage=true` creates a private Sealos `ObjectStorageBucket`, configures the official S3 artifact-storage backend, and lets clients request presigned download URLs. This keeps large conversion artifacts out of API responses while preserving short-lived result handling.
 
@@ -46,7 +46,7 @@ Memory is the binding resource. The live Pod held about `1388Mi` after model loa
 
 - **Template CR (`Template/docling`)**: defines the Docling metadata, localized descriptions, official links, icon, screenshot, README links, generated `app_name` and `app_host`, and the optional `enable_s3_storage` boolean input.
 - **Docling Serve StatefulSet (`${{ defaults.app_name }}`)**: one fixed replica with `revisionHistoryLimit: 1`, `serviceName` matching the workload, and Launchpad minimum and maximum replicas set to `1`. The Pod disables ServiceAccount token mounting and runs as UID/GID `1001:1001` with `fsGroup: 1001`, `fsGroupChangePolicy: OnRootMismatch`, `RuntimeDefault` seccomp, privilege escalation disabled, and all Linux capabilities dropped.
-- **Docling Serve container (`${{ defaults.app_name }}`)**: runs `ghcr.io/docling-project/docling-serve-cpu:v1.43.0`, listens on named port `http` at `5001/tcp`, and serves `/ui`, `/docs`, `/health`, `/ready`, `/version`, and the conversion API.
+- **Docling Serve container (`${{ defaults.app_name }}`)**: runs `ghcr.io/docling-project/docling-serve-cpu:v1.43.0@sha256:1e16b2a58b0c54aece1b2fbed1f6fa6c9934d6b35222fd4678dd4f92aaecb731`, listens on named port `http` at `5001/tcp`, and serves `/ui`, `/docs`, `/health`, `/ready`, `/version`, and the conversion API.
 - **Model volume (`vn-models`)**: a 1Gi ReadWriteOnce claim template annotated with `path: /models` and mounted at `/models`. It holds Hugging Face model weights under `/models/huggingface` and runtime cache files under `/models/cache`.
 - **Optional private object storage**: when `enable_s3_storage=true`, the template creates one private `ObjectStorageBucket` named after the app and configures Docling Serve's managed S3 artifact backend. The container reads the tenant endpoint and credentials from `object-storage-key` and the generated bucket name from `object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}`.
 - **Default local-mode ConfigMap (`${{ defaults.app_name }}-storage-mode`)**: created when `enable_s3_storage=false`; the main container also receives `DOCLING_SERVE_ARTIFACT_STORAGE_ENABLED=false` and returns results inline or as an archive.
@@ -57,7 +57,7 @@ Memory is the binding resource. The live Pod held about `1388Mi` after model loa
 
 **Configuration:**
 
-- **Image and port**: `ghcr.io/docling-project/docling-serve-cpu:v1.43.0` with `imagePullPolicy: IfNotPresent`, named port `http`, and `UVICORN_PORT=5001`.
+- **Image and port**: `ghcr.io/docling-project/docling-serve-cpu:v1.43.0@sha256:1e16b2a58b0c54aece1b2fbed1f6fa6c9934d6b35222fd4678dd4f92aaecb731` with `imagePullPolicy: IfNotPresent`, named port `http`, and `UVICORN_PORT=5001`. The immutable digest guarantees every rollout resolves the validated release.
 - **Public surfaces**: `/ui/` is the interactive playground, `/docs` is the OpenAPI page, `/health` and `/ready` are health endpoints, and `/version` reports Docling Serve `1.43.0` plus its Docling component versions.
 - **Conversion endpoints**: `POST /v1/convert/file`, `POST /v1/convert/source`, and their `/async` variants accept multipart or JSON conversion requests. File uploads accept up to `32Mi` through the Ingress.
 - **Result targets**: `enable_s3_storage=false` uses the local inline or archive result flow and rejects the `presigned_url` target. `enable_s3_storage=true` enables `DOCLING_SERVE_ARTIFACT_STORAGE_ENABLED=true`, backend `s3`, region `us-east-1`, the managed bucket, external endpoint, access key, and secret key. Completed artifacts receive short-lived signed download links and use the `converted/` key prefix.
@@ -75,6 +75,8 @@ Memory is the binding resource. The live Pod held about `1388Mi` after model loa
 | Docling Serve | 300m | 3 | 204Mi | 2048Mi | 1Gi |
 
 Live Sealos validation on 2026-12-17 cold-started the StatefulSet, verified `/health`, `/ready`, `/version`, a missing-route 404, HTML conversion, and two-page PDF conversion, then observed a 60-second stability window. The `500m` CPU tier recorded `51.3%` CFS throttling, the `1` CPU tier peaked at `1.096` cores with `19.46%` throttling, and the `2` CPU tier peaked at `1.578` cores (`78.9%` of the limit) with `9.32%` throttling; both exceeded the required 70% CPU usage ceiling. The final `3` CPU / `2048Mi` tier completed the same checks with a `1.065`-core peak (`35.5%` of the limit), `17/313` throttled CFS periods (`5.43%`), `1473.6Mi` peak memory, zero OOM kills, zero restarts, zero readiness flaps, and clean logs. Requests follow the Sealos ladder mapping as `300m` CPU and `204Mi` memory. A `1024Mi` memory limit is insufficient for complex PDFs, so the validated minimum keeps `2048Mi`.
+
+A second 65-second low-load validation on 2026-12-19 deployed the digest-pinned `v1.43.0` image, verified the public health, UI, API documentation, HTML conversion, PDF conversion, and missing-route responses, and recorded a `1.347`-core CPU peak (`44.9%` of the `3` CPU limit), `17/236` throttled CFS periods (`7.2%`), `1568.2Mi` peak working memory, zero OOM kills, zero restarts, continuous readiness, and clean application logs.
 
 ## Why Deploy Docling on Sealos?
 
