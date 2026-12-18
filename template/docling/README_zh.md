@@ -6,7 +6,7 @@ Docling Serve 是 Docling 的 HTTP 服务和网页调试台。Docling 是 IBM Re
 
 ## 托管说明
 
-Docling Serve 以单个 StatefulSet 运行官方镜像 `ghcr.io/docling-project/docling-serve-cpu:v1.43.0`。HTTP 服务监听 `5001` 端口，在 `/ui` 提供交互式调试台，在 `/docs` 发布 OpenAPI 页面，并提供同步与异步转换接口。应用卡片直接打开调试台。
+Docling Serve 以单个 StatefulSet 运行官方镜像 `ghcr.io/docling-project/docling-serve-cpu:v1.43.0@sha256:1e16b2a58b0c54aece1b2fbed1f6fa6c9934d6b35222fd4678dd4f92aaecb731`。HTTP 服务监听 `5001` 端口，在 `/ui` 提供交互式调试台，在 `/docs` 发布 OpenAPI 页面，并提供同步与异步转换接口。应用卡片直接打开调试台。
 
 默认部署使用 `enable_s3_storage=false`，以内联响应或压缩包返回转换结果。设置 `enable_s3_storage=true` 后，模板创建私有 Sealos `ObjectStorageBucket`，配置官方 S3 产物存储后端，并允许客户端请求预签名下载链接。这样可把较大的转换产物移出 API 响应，同时维持短时有效的结果交付。
 
@@ -46,7 +46,7 @@ Docling Serve 以单个 StatefulSet 运行官方镜像 `ghcr.io/docling-project/
 
 - **Template CR（`Template/docling`）**：定义 Docling 元数据、中英文描述、官方链接、图标、截图、README 链接、自动生成的 `app_name` 与 `app_host`，以及可选的 `enable_s3_storage` 布尔输入。
 - **Docling Serve StatefulSet（`${{ defaults.app_name }}`）**：固定单副本，设置 `revisionHistoryLimit: 1`，`serviceName` 与工作负载一致，Launchpad 最小和最大副本数均为 `1`。Pod 禁用 ServiceAccount token 挂载，以 UID/GID `1001:1001` 和 `fsGroup: 1001` 运行，使用 `fsGroupChangePolicy: OnRootMismatch`、`RuntimeDefault` seccomp，禁用提权并移除全部 Linux capabilities。
-- **Docling Serve 容器（`${{ defaults.app_name }}`）**：运行 `ghcr.io/docling-project/docling-serve-cpu:v1.43.0`，监听名为 `http` 的 `5001/tcp` 端口，提供 `/ui`、`/docs`、`/health`、`/ready`、`/version` 与转换 API。
+- **Docling Serve 容器（`${{ defaults.app_name }}`）**：运行 `ghcr.io/docling-project/docling-serve-cpu:v1.43.0@sha256:1e16b2a58b0c54aece1b2fbed1f6fa6c9934d6b35222fd4678dd4f92aaecb731`，监听名为 `http` 的 `5001/tcp` 端口，提供 `/ui`、`/docs`、`/health`、`/ready`、`/version` 与转换 API。
 - **模型卷（`vn-models`）**：1Gi ReadWriteOnce 卷声明模板，标注 `path: /models` 并挂载到 `/models`。卷内保存 `/models/huggingface` 下的 Hugging Face 模型权重和 `/models/cache` 下的运行时缓存。
 - **可选私有对象存储**：`enable_s3_storage=true` 时，模板创建与应用同名的私有 `ObjectStorageBucket`，并配置 Docling Serve 托管 S3 产物后端。容器从 `object-storage-key` 读取租户端点与凭据，从生成的 `object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}` 读取桶名。
 - **默认本地模式 ConfigMap（`${{ defaults.app_name }}-storage-mode`）**：`enable_s3_storage=false` 时创建；主容器同时收到 `DOCLING_SERVE_ARTIFACT_STORAGE_ENABLED=false`，通过内联响应或压缩包返回结果。
@@ -57,7 +57,7 @@ Docling Serve 以单个 StatefulSet 运行官方镜像 `ghcr.io/docling-project/
 
 **配置：**
 
-- **镜像与端口**：`ghcr.io/docling-project/docling-serve-cpu:v1.43.0`，使用 `imagePullPolicy: IfNotPresent`、命名端口 `http` 和 `UVICORN_PORT=5001`。
+- **镜像与端口**：`ghcr.io/docling-project/docling-serve-cpu:v1.43.0@sha256:1e16b2a58b0c54aece1b2fbed1f6fa6c9934d6b35222fd4678dd4f92aaecb731`，使用 `imagePullPolicy: IfNotPresent`、命名端口 `http` 和 `UVICORN_PORT=5001`。固定摘要保证每次发布都解析到已验证的版本。
 - **公开入口**：`/ui/` 是交互式调试台，`/docs` 是 OpenAPI 页面，`/health` 与 `/ready` 是健康端点，`/version` 返回 Docling Serve `1.43.0` 及 Docling 组件版本。
 - **转换接口**：`POST /v1/convert/file`、`POST /v1/convert/source` 及其 `/async` 版本接收 multipart 或 JSON 请求。Ingress 允许最大 `32Mi` 的文件上传。
 - **结果目标**：`enable_s3_storage=false` 使用本地内联或压缩包流程，并拒绝 `presigned_url` 目标。`enable_s3_storage=true` 启用 `DOCLING_SERVE_ARTIFACT_STORAGE_ENABLED=true`、`s3` 后端、`us-east-1` 区域、托管桶、外部端点、访问密钥和私有密钥。转换产物获得短时签名下载链接，并使用 `converted/` 键前缀。
@@ -75,6 +75,8 @@ Docling Serve 以单个 StatefulSet 运行官方镜像 `ghcr.io/docling-project/
 | Docling Serve | 300m | 3 | 204Mi | 2048Mi | 1Gi |
 
 2026-12-17 的 Sealos 线上验证冷启动了 StatefulSet，检查 `/health`、`/ready`、`/version`、缺失路由 404、HTML 转换与两页 PDF 转换，随后观察 60 秒稳定性窗口。`500m` CPU 档位记录 `51.3%` CFS 限流；`1` CPU 档位峰值为 `1.096` 核、限流 `19.46%`；`2` CPU 档位峰值为 `1.578` 核（占限额 `78.9%`）、限流 `9.32%`，两档均超过 70% CPU 使用上限。最终 `3` CPU / `2048Mi` 档位完成相同检查，CPU 峰值 `1.065` 核（占限额 `35.5%`），CFS 限流为 `17/313` 个周期（`5.43%`），内存峰值 `1473.6Mi`，零 OOM、零重启、零就绪抖动且日志干净。请求按 Sealos 资源阶梯映射为 `300m` CPU 与 `204Mi` 内存。`1024Mi` 内存上限不足以处理复杂 PDF，因此验证后的最低档保留 `2048Mi`。
+
+2026-12-19 的第二次 65 秒低负载验证部署了固定摘要的 `v1.43.0` 镜像，检查公网健康接口、UI、API 文档、HTML 转换、PDF 转换与缺失路由响应，记录 CPU 峰值 `1.347` 核（占 `3` CPU 限额的 `44.9%`）、CFS 限流 `17/236` 个周期（`7.2%`）、工作内存峰值 `1568.2Mi`，零 OOM、零重启、持续就绪且应用日志干净。
 
 ## 为什么在 Sealos 上部署 Docling？
 
