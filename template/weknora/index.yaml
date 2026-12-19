@@ -1,0 +1,1084 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: weknora
+  annotations:
+    docker-to-sealos.database-mode: optional-managed
+spec:
+  title: WeKnora
+  url: https://weknora.weixin.qq.com/
+  gitRepo: https://github.com/Tencent/WeKnora
+  author: Tencent
+  description: Open-source knowledge-base and RAG platform for ingesting documents, building reusable agents, and searching enterprise knowledge with citations.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/weknora/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/weknora/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/weknora/website-screenshot.webp
+  templateType: inline
+  locale: en
+  i18n:
+    zh:
+      description: 开源知识库与 RAG 平台，支持文档解析入库、可复用智能体以及带引用的企业知识检索。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/weknora/README_zh.md
+      inputs:
+        enable_postgresql:
+          description: 使用 KubeBlocks PostgreSQL 16（含 pgvector 与 pg_search）保存应用数据和混合检索索引。关闭后使用 1Gi 持久卷上的 SQLite。
+        enable_s3_storage:
+          description: 将上传文档保存到私有 Sealos 对象存储桶。关闭后将文档保存在 /data/files 的 1Gi 持久卷中。
+  categories:
+    - ai
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: weknora-${{ random(8) }}
+    app_host:
+      type: string
+      value: weknora-${{ random(8) }}
+    jwt_secret:
+      type: string
+      value: ${{ random(64) }}
+    system_aes_key:
+      type: string
+      value: ${{ random(32) }}
+    system_signing_key:
+      type: string
+      value: ${{ random(48) }}
+    grpc_auth_token:
+      type: string
+      value: ${{ random(48) }}
+  inputs:
+    enable_postgresql:
+      description: Use KubeBlocks PostgreSQL 16 with pgvector and pg_search for application data and hybrid retrieval. Disable to use SQLite on a 1Gi persistent volume.
+      type: boolean
+      required: false
+      default: 'false'
+    enable_s3_storage:
+      description: Store uploaded documents in a private Sealos object storage bucket. Disable to store documents on a 1Gi persistent volume at /data/files.
+      type: boolean
+      required: false
+      default: 'false'
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-storage
+  labels:
+    app: ${{ defaults.app_name }}-storage
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage
+data:
+  storage-type: s3
+${{ else() }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-storage
+  labels:
+    app: ${{ defaults.app_name }}-storage
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage
+data:
+  storage-type: local
+  files-dir: /data/files
+${{ endif() }}
+---
+${{ if(inputs.enable_postgresql === 'true') }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-pg-search
+  labels:
+    app: ${{ defaults.app_name }}-pg-search
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-search
+data:
+  configure-pg-search.py: |
+    #!/usr/bin/env python3
+    import json
+    import os
+    import re
+    import ssl
+    import sys
+    import urllib.request
+
+    configmap = sys.argv[1]
+    library = sys.argv[2]
+    service_account_dir = '/var/run/secrets/kubernetes.io/serviceaccount'
+    with open(f'{service_account_dir}/namespace', encoding='utf-8') as file:
+      namespace = file.read().strip()
+    with open(f'{service_account_dir}/token', encoding='utf-8') as file:
+      token = file.read().strip()
+
+    host = os.environ['KUBERNETES_SERVICE_HOST']
+    port = os.environ.get('KUBERNETES_SERVICE_PORT_HTTPS', '443')
+    url = f'https://{host}:{port}/api/v1/namespaces/{namespace}/configmaps/{configmap}'
+    headers = {'Authorization': f'Bearer {token}'}
+    context = ssl.create_default_context(cafile=f'{service_account_dir}/ca.crt')
+
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, context=context, timeout=10) as response:
+      resource = json.load(response)
+
+    key = 'postgresql.conf'
+    pattern = re.compile(r"^shared_preload_libraries\s*=\s*(['\"])(.*?)\1\s*$", re.MULTILINE)
+    match = pattern.search(resource['data'][key])
+    if match is None:
+      raise RuntimeError('shared_preload_libraries is missing from postgresql.conf')
+
+    libraries = [item.strip() for item in match.group(2).split(',') if item.strip()]
+    if library in libraries:
+      raise SystemExit(0)
+    libraries.append(library)
+    replacement = f"shared_preload_libraries = '{','.join(libraries)}'"
+    updated = pattern.sub(replacement, resource['data'][key], count=1)
+    payload = json.dumps({'data': {key: updated}}).encode()
+    headers['Content-Type'] = 'application/merge-patch+json'
+    request = urllib.request.Request(url, data=payload, headers=headers, method='PATCH')
+    with urllib.request.urlopen(request, context=context, timeout=10):
+      pass
+  install-pg-search.sh: |
+    #!/bin/sh
+    set -eu
+
+    case "${1:-}:${2:-}" in
+      on_start:*|on_role_change:master) ;;
+      *) exit 0 ;;
+    esac
+
+    current_libraries="$(psql -U postgres -d postgres -Atc 'SHOW shared_preload_libraries' || true)"
+    case ",$current_libraries," in
+      *",pg_search,"*) exit 0 ;;
+    esac
+    configmap_name="${3%-patroni????????}-postgresql-configuration"
+    /opt/weknora/configure-pg-search.py "$configmap_name" pg_search
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  annotations:
+    kubeblocks.io/extra-env: '{"KB_EMBEDDED_PGVECTOR":"on"}'
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+    topologyKeys:
+      - kubernetes.io/hostname
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  terminationPolicy: Delete
+  componentSpecs:
+    - name: postgresql
+      componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      replicas: 1
+      instances:
+        - name: pgsearch
+          replicas: 1
+          env:
+            - name: CALLBACK_SCRIPT
+              value: /opt/weknora/install-pg-search.sh
+          volumes:
+            - name: pg-search-script
+              configMap:
+                name: ${{ defaults.app_name }}-pg-search
+                defaultMode: 493
+                items:
+                  - key: configure-pg-search.py
+                    path: configure-pg-search.py
+                  - key: install-pg-search.sh
+                    path: install-pg-search.sh
+          volumeMounts:
+            - name: pg-search-script
+              mountPath: /opt/weknora
+              readOnly: true
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+  labels:
+    app: ${{ defaults.app_name }}-pg-init
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-init
+spec:
+  activeDeadlineSeconds: 900
+  backoffLimit: 8
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pg-init
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 300); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1
+              if ! psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='weknora'" | grep -qx 1; then
+                psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE "weknora";'
+              fi
+              for i in $(seq 1 180); do
+                preload="$(psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d weknora -Atc 'SHOW shared_preload_libraries' 2>/dev/null || true)"
+                case ",$preload," in
+                  *,pg_search,*) break ;;
+                esac
+                sleep 2
+              done
+              psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d weknora -v ON_ERROR_STOP=1 \
+                -c 'CREATE EXTENSION IF NOT EXISTS vector;' \
+                -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm;' \
+                -c 'CREATE EXTENSION IF NOT EXISTS pg_search;'
+              version="$(psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d weknora -Atc "SELECT extversion FROM pg_extension WHERE extname='pg_search'")"
+              test "$version" = '0.24.3'
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+${{ else() }}
+# SQLite keeps the database at /data/files/weknora.db on the application volume.
+${{ endif() }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-redis
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-redis
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    kb.io/database: redis-7.2.7
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/version: 7.2.7
+    clusterdefinition.kubeblocks.io/name: redis
+    clusterversion.kubeblocks.io/name: redis-7.2.7
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+    topologyKeys:
+      - kubernetes.io/hostname
+  clusterDefinitionRef: redis
+  terminationPolicy: Delete
+  topology: replication
+  componentSpecs:
+    - componentDef: redis-7
+      name: redis
+      replicas: 1
+      enabledLogs:
+        - running
+      env:
+        - name: CUSTOM_SENTINEL_MASTER_NAME
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      serviceVersion: 7.2.7
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+    - componentDef: redis-sentinel-7
+      name: redis-sentinel
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      serviceVersion: 7.2.7
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-app
+  annotations:
+    originImageName: ghcr.io/yangchuansheng/weknora-app:v0.9.1-sqlite-fts5-pg@sha256:fe7106445ca3729768f974905340bea06bd790f1cb7e9ad8cfa06d96753bebae
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/yangchuansheng/weknora-app-sqlite-fts5-build
+    docker-to-sealos.derived-image-source: https://github.com/Tencent/WeKnora/blob/v0.9.1/docker/Dockerfile.app
+  labels:
+    app: ${{ defaults.app_name }}-app
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-app
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-app
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-app
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-app
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-app
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-redis
+          image: docker.io/library/redis:7.2.7-alpine@sha256:ddd16a9b1575a774c7e62956be8daa1de5b32cfb5c25b7a216aefed8e0919f9b
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export REDISCLI_AUTH="$REDIS_PASSWORD"
+              for i in $(seq 1 150); do
+                if redis-cli -h "$REDIS_HOST" -p 6379 ping 2>/dev/null | grep -qx PONG; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "Timed out waiting for Redis" >&2
+              exit 1
+          env:
+            - name: REDIS_HOST
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+      ${{ if(inputs.enable_postgresql === 'true') }}
+        - name: wait-for-postgresql
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 300); do
+                if psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d weknora -tAc \
+                  "SELECT count(*) FROM pg_extension WHERE extname IN ('vector','pg_search')" 2>/dev/null | grep -qx 2; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "Timed out waiting for the WeKnora PostgreSQL extensions" >&2
+              exit 1
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+      ${{ endif() }}
+      containers:
+        - name: ${{ defaults.app_name }}-app
+          image: ghcr.io/yangchuansheng/weknora-app:v0.9.1-sqlite-fts5-pg@sha256:fe7106445ca3729768f974905340bea06bd790f1cb7e9ad8cfa06d96753bebae
+          imagePullPolicy: IfNotPresent
+          command:
+            - /app/WeKnora
+          args: []
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: GIN_MODE
+              value: release
+            - name: TZ
+              value: Asia/Shanghai
+            - name: LOG_LEVEL
+              value: info
+            - name: MAX_FILE_SIZE_MB
+              value: '30'
+            - name: MAX_SKILL_BUNDLE_SIZE_MB
+              value: '256'
+            - name: AUTO_MIGRATE
+              value: 'true'
+            - name: AUTO_RECOVER_DIRTY
+              value: 'true'
+            - name: CONCURRENCY_POOL_SIZE
+              value: '5'
+            - name: WEKNORA_SANDBOX_DOCKER_ENABLED
+              value: 'false'
+            - name: DOCREADER_ADDR
+              value: ${{ defaults.app_name }}-docreader.${{ SEALOS_NAMESPACE }}.svc.cluster.local:50051
+            - name: DOCREADER_TRANSPORT
+              value: grpc
+            - name: GRPC_AUTH_TOKEN
+              value: ${{ defaults.grpc_auth_token }}
+            - name: APP_EXTERNAL_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: FRONTEND_BASE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: JWT_SECRET
+              value: ${{ defaults.jwt_secret }}
+            - name: SYSTEM_AES_KEY
+              value: ${{ defaults.system_aes_key }}
+            - name: SYSTEM_SIGNING_KEY
+              value: ${{ defaults.system_signing_key }}
+            - name: STREAM_MANAGER_TYPE
+              value: redis
+            - name: REDIS_ADDR
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local:6379
+            - name: REDIS_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: username
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+            - name: REDIS_DB
+              value: '0'
+            - name: REDIS_PREFIX
+              value: 'stream:'
+            - name: STORAGE_TYPE
+              valueFrom:
+                configMapKeyRef:
+                  name: ${{ defaults.app_name }}-storage
+                  key: storage-type
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+                  optional: true
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+                  optional: true
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+                  optional: true
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+                  optional: true
+            ${{ if(inputs.enable_postgresql === 'true') }}
+            - name: DB_DRIVER
+              value: postgres
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DB_NAME
+              value: weknora
+            - name: RETRIEVE_DRIVER
+              value: postgres
+            ${{ else() }}
+            - name: DB_DRIVER
+              value: sqlite
+            - name: DB_PATH
+              value: /data/files/weknora.db
+            - name: RETRIEVE_DRIVER
+              value: sqlite
+            ${{ endif() }}
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: S3_ENDPOINT
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: S3_ACCESS_KEY
+              value: $(S3_ACCESS_KEY_ID)
+            - name: S3_SECRET_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            - name: S3_BUCKET_NAME
+              value: $(S3_BUCKET)
+            - name: S3_REGION
+              value: us-east-1
+            - name: S3_PATH_PREFIX
+              value: weknora/
+            - name: S3_USE_SSL
+              value: 'true'
+            - name: S3_FORCE_PATH_STYLE
+              value: 'true'
+            ${{ else() }}
+            # Local filesystem storage mode.
+            - name: LOCAL_STORAGE_BASE_DIR
+              valueFrom:
+                configMapKeyRef:
+                  name: ${{ defaults.app_name }}-storage
+                  key: files-dir
+            ${{ endif() }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 120
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 51Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          ${{ if(inputs.enable_postgresql === 'false' || inputs.enable_s3_storage === 'false') }}
+          volumeMounts:
+            - name: vn-datavn-files
+              mountPath: /data/files
+          ${{ endif() }}
+  ${{ if(inputs.enable_postgresql === 'false' || inputs.enable_s3_storage === 'false') }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-datavn-files
+        annotations:
+          path: /data/files
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}-app
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-app
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+  ${{ endif() }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-app
+  labels:
+    app: ${{ defaults.app_name }}-app
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-app
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-app
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-docreader
+  annotations:
+    originImageName: wechatopenai/weknora-docreader:v0.9.1@sha256:809d0201da937f8f5acc5fc8d7a3b5aec5b0eaab2ddae76b53f71dd140e08b88
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/Tencent/WeKnora/blob/v0.9.1/helm/templates/docreader.yaml
+  labels:
+    app: ${{ defaults.app_name }}-docreader
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-docreader
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-docreader
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-docreader
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-docreader
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}-docreader
+          image: wechatopenai/weknora-docreader:v0.9.1@sha256:809d0201da937f8f5acc5fc8d7a3b5aec5b0eaab2ddae76b53f71dd140e08b88
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+          env:
+            - name: GRPC_AUTH_TOKEN
+              value: ${{ defaults.grpc_auth_token }}
+            - name: TZ
+              value: Asia/Shanghai
+            - name: LOG_LEVEL
+              value: info
+            - name: MAX_FILE_SIZE_MB
+              value: '30'
+            - name: DOCREADER_IMAGE_OUTPUT_DIR
+              value: /tmp/docreader
+            - name: STORAGE_TYPE
+              value: local
+          ports:
+            - name: grpc
+              containerPort: 50051
+              protocol: TCP
+          startupProbe:
+            exec:
+              command:
+                - grpc_health_probe
+                - -addr=localhost:50051
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command:
+                - grpc_health_probe
+                - -addr=localhost:50051
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - grpc_health_probe
+                - -addr=localhost:50051
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-docreader
+  labels:
+    app: ${{ defaults.app_name }}-docreader
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-docreader
+spec:
+  type: ClusterIP
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: grpc
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-docreader
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: wechatopenai/weknora-ui:v0.9.1@sha256:f8da2f2fa71c283ed79288886ffeabc9c2cd913cba4f412003c57c6d75978b69
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/Tencent/WeKnora/blob/v0.9.1/frontend/Dockerfile
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: wechatopenai/weknora-ui:v0.9.1@sha256:f8da2f2fa71c283ed79288886ffeabc9c2cd913cba4f412003c57c6d75978b69
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+          env:
+            - name: APP_HOST
+              value: ${{ defaults.app_name }}-app
+            - name: APP_PORT
+              value: '8080'
+            - name: APP_SCHEME
+              value: http
+            - name: MAX_FILE_SIZE_MB
+              value: '30'
+            - name: MAX_SKILL_BUNDLE_SIZE_MB
+              value: '256'
+            - name: DEFAULT_LOCALE
+              value: en-US
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 80
+              protocol: TCP
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-http-version: '1.1'
+    nginx.ingress.kubernetes.io/proxy-buffering: 'off'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/weknora/logo.png
+  name: WeKnora
+  type: link
