@@ -1,6 +1,6 @@
 # 在 Sealos 上部署和托管 BrowserBox
 
-BrowserBox 是一款商业远程浏览器隔离软件，在容器内运行 Chromium，并通过 HTTPS 将渲染画面、音频、文档预览与 DevTools 串流到本地浏览器。本模板以单副本持久化、自带许可证（BYOL）方式在 Sealos Cloud 上部署 BrowserBox `21.1.1`。
+BrowserBox 是一款商业远程浏览器隔离软件，在容器内运行 Chromium，并通过 HTTPS 将渲染画面、音频、文档预览与 DevTools 串流到本地浏览器。本模板以单副本持久化、自带许可证（BYOL）方式在 Sealos Cloud 上部署 BrowserBox `21.1.4`。
 
 ![BrowserBox 隔离浏览器界面](https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/browserbox/website-screenshot.webp)
 
@@ -8,7 +8,7 @@ BrowserBox 是一款商业远程浏览器隔离软件，在容器内运行 Chrom
 
 BrowserBox 将不受信任的网页浏览、扩展、下载与 DevTools 隔离在远程 Pod 中执行，避免终端设备直接接触外部网页代码。容器内部 Nginx 监听端口 `8080`，按四个独立的 HTTPS 来源域名（`main`、`audio`、`docs`、`devtools`）分发流量，使文档预览与远程调试和主界面保持隔离。
 
-BrowserBox 属于商业 BYOL 软件，并非无限制的开源免费镜像。部署前需从 [BrowserBox](https://browserbox.io) 获取商业许可证密钥或 7 天评估密钥，并在阅读 DOSAYGO 条款与 BrowserBox 许可证后将 `accept_agreement` 显式设为 `"true"`；若保持 `"false"`，容器会以退出码 `2` 安全退出。
+BrowserBox 属于商业 BYOL 软件，并非无限制的开源免费镜像。部署前需从 [BrowserBox](https://browserbox.io/go/cat-sealos?to=truenas) 获取商业许可证密钥或 7 天评估密钥，并在阅读 DOSAYGO 条款与 BrowserBox 许可证后将 `accept_agreement` 显式设为 `"true"`；若保持 `"false"`，容器会以退出码 `2` 安全退出。
 
 本模板会创建保存许可证密钥与可选登录令牌的 Secret、挂载 `/home/bbuser` 持久卷（默认 `10Gi`）的单副本 StatefulSet、ClusterIP Service、对应四个来源域名的 HTTPS Ingress 以及 Sealos App 桌面入口。
 
@@ -36,7 +36,7 @@ BrowserBox 容器镜像自带运行所需的完整组件，无需额外数据库
 **架构组件：**
 
 - **许可证 Secret**：保存 `license.key`（只读挂载至 `/run/browserbox-secrets/license.key`）以及可选的 `login-token`（注入 `LOGIN_TOKEN`）。
-- **BrowserBox StatefulSet**：单副本运行 `ghcr.io/browserbox/browserbox:21.1.1@sha256:b587f49e48d33f01d5a97f1a87fd2342eb6dfa4186dd20cb886b6d8bee08677f`，配置 `PORT=8080`、`BBX_TLS_MODE=external` 与 `BBX_SUDOLESS=true`。
+- **BrowserBox StatefulSet**：单副本运行 `ghcr.io/browserbox/browserbox:21.1.4@sha256:b29fd2990dd98d9eb6bb10071953bf01079f518f1a208efa0749f84f9f4c1078`，配置 `PORT=8080`、`BBX_TLS_MODE=external` 与 `BBX_SUDOLESS=true`。
 - **初始化容器（`seed-home`）**：在空持久卷首次挂载时复制 `/home/bbuser` 初始目录（含 `/home/bbuser/.config/dosaygo/bbpro/chai` 文档预览资源）并设置 `1000:1000` 属主。
 - **持久卷（`vn-homevn-bbuser`）**：`ReadWriteOnce` 持久卷（默认 `10Gi`），挂载至 `/home/bbuser` 以持久化配置文件与首次生成的 `login.link`。
 - **Service 与四路 Ingress**：ClusterIP `8080` 端口配合四个单级子域名 HTTPS Ingress（`main`、`-audio`、`-docs`、`-devtools`），配置 `3600s` WebSocket 超时与 `100m` 上传限制。
@@ -44,7 +44,7 @@ BrowserBox 容器镜像自带运行所需的完整组件，无需额外数据库
 
 **配置：**
 
-- **镜像与摘要**：`ghcr.io/browserbox/browserbox:21.1.1@sha256:b587f49e48d33f01d5a97f1a87fd2342eb6dfa4186dd20cb886b6d8bee08677f`，拉取策略为 `IfNotPresent`。
+- **镜像与摘要**：`ghcr.io/browserbox/browserbox:21.1.4@sha256:b29fd2990dd98d9eb6bb10071953bf01079f518f1a208efa0749f84f9f4c1078`，拉取策略为 `IfNotPresent`。
 - **端口与 TLS**：内部 Nginx 监听 `8080`（`BBX_TLS_MODE=external`），由 Sealos Ingress 为 `BBX_SERVICE_HOSTS` 中的四个域名终结 TLS。
 - **无 sudo 与容器 `/dev/shm` 模式**：`BBX_SUDOLESS=true` 跳过特权优先级调整；模板不配置 `emptyDir`，BrowserBox 在容器环境下自动启用 `--disable-dev-shm-usage`。
 - **商业 BYOL 输入项**：`license_key`（必填）、`accept_agreement`（默认 `"false"`，阅读条款后改为 `"true"`）、`login_token`（可选 32-128 位十六进制令牌）、`volume_size`（默认 `"10"` GiB）。
@@ -75,7 +75,7 @@ Sealos 是构建在 Kubernetes 之上的 AI 云操作系统，将应用部署、
 1. 打开 Sealos 应用商店中的 [BrowserBox 模板](https://sealos.io/products/app-store/browserbox) 并点击 **Deploy Now**（立即部署）。
 2. 填写商业或 7 天评估 `license_key`，阅读 DOSAYGO 条款与 BrowserBox 许可证后将 `accept_agreement` 设为 `true`，按需设置 `login_token` 或 `volume_size` 并提交。
 3. 等待约 2-3 分钟完成镜像拉取、`seed-home` 初始化与健康检查；资源就绪后 Sealos 会自动打开 Canvas。
-4. 若未预先填写 `login_token`，在 Canvas 终端中执行 `cat /home/bbuser/.config/dosaygo/bbpro/login.link` 获取首次登录链接，随后从 Sealos 桌面打开 App 入口并携带该令牌访问。
+4. 若未预先填写 `login_token`，在 Canvas 终端中执行 `cat /home/bbuser/.config/dosaygo/bbpro/login.link` 获取首次登录链接，随后将其输出的完整 URL 粘贴到浏览器地址栏中打开。
 
 ## 登录与访问
 
@@ -101,7 +101,11 @@ BrowserBox 要求用户显式同意条款后才能运行。当 `accept_agreement
 
 ### 许可证校验或地区合规筛查失败
 
-在 Sealos Canvas 中查看容器日志。确认 `${{ defaults.app_name }}` Secret 中的 `license.key` 为 https://browserbox.io 提供的有效 8 组字符密钥且不含多余换行或空格；同时需注意商业许可证校验受出口与合规筛查限制，请使用受支持的全球区域集群（如 `os.sealos.io`）。
+在 Sealos Canvas 中查看容器日志。确认 `${{ defaults.app_name }}` Secret 中的 `license.key` 为 https://browserbox.io/go/cat-sealos?to=truenas 提供的有效 8 组字符密钥且不含多余换行或空格；同时需注意商业许可证校验受出口与合规筛查限制，请使用受支持的全球区域集群（如 `os.sealos.io`）。
+
+### Pod 反复重启且日志出现 `could not build server_names_hash`（BrowserBox 21.1.2 及更早版本）
+
+BrowserBox 21.1.2 及更早版本在主机名超过 46 个字符时，内部 Nginx 无法启动。本模板使用 21.1.4，不会因主机名过长而停止。若您把镜像改回 21.1.2 或更早版本，请改用 21.1.4 及以后的版本，或使用更短的集群域名。
 
 ### 页面返回 HTTP 421 或音频/文档子页面无法加载
 
@@ -109,10 +113,10 @@ BrowserBox 内部 Nginx 会拒绝未列入 `BBX_SERVICE_HOSTS` 的 `Host` 请求
 
 ### 获取帮助
 
-- [BrowserBox 官网与评估申请](https://browserbox.io)
+- [BrowserBox 官网与评估申请](https://browserbox.io/go/cat-sealos?to=truenas)
 - [BrowserBox GitHub 问题跟踪](https://github.com/BrowserBox/BrowserBox/issues)
 - [Sealos 文档](https://sealos.io/docs)
 
 ## 许可证
 
-BrowserBox（`ghcr.io/browserbox/browserbox:21.1.1`）为商业软件，受 [BrowserBox 许可证](https://github.com/BrowserBox/BrowserBox/blob/main/LICENSE.md) 与 [DOSAYGO 条款](https://dosaygo.com/terms.txt) 约束，运行容器需要有效商业或 7 天评估密钥。本 Sealos 模板文件（`index.yaml` 与说明文档）遵循模板仓库许可证发布。
+BrowserBox（`ghcr.io/browserbox/browserbox:21.1.4`）为商业软件，受 [BrowserBox 许可证](https://github.com/BrowserBox/BrowserBox/blob/main/LICENSE.md) 与 [DOSAYGO 条款](https://dosaygo.com/terms.txt) 约束，运行容器需要有效商业或 7 天评估密钥。本 Sealos 模板文件（`index.yaml` 与说明文档）遵循模板仓库许可证发布。
