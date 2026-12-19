@@ -1,0 +1,1300 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: maxun
+  annotations:
+    docker-to-sealos.object-storage-compatibility-proxy-source: https://github.com/getmaxun/maxun/blob/v0.1.2/server/src/storage/mino.ts
+spec:
+  title: Maxun
+  url: https://www.maxun.dev/
+  gitRepo: https://github.com/getmaxun/maxun
+  author: Maxun
+  description: Open-source no-code web scraping, crawling, search, monitoring, and AI data extraction platform with a visual robot builder, PostgreSQL, private object storage, and a Playwright browser runtime.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/maxun/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/maxun/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/maxun/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - ai
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: maxun-${{ random(8) }}
+    app_host:
+      type: string
+      value: maxun-${{ random(8) }}
+    jwt_secret:
+      type: string
+      value: ${{ random(64).toLowerCase().replace(/[^0-9a-f]/g, 'a') }}
+    encryption_key:
+      type: string
+      value: ${{ random(64).toLowerCase().replace(/[^0-9a-f]/g, 'a') }}
+    session_secret:
+      type: string
+      value: ${{ random(64).toLowerCase().replace(/[^0-9a-f]/g, 'a') }}
+    browser_service_token:
+      type: string
+      value: ${{ random(64).toLowerCase().replace(/[^0-9a-f]/g, 'a') }}
+  i18n:
+    zh:
+      description: 开源无代码网页抓取、爬取、搜索、监控与 AI 数据提取平台，内置可视化机器人编辑器、PostgreSQL、私有对象存储和 Playwright 浏览器运行时。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/maxun/README_zh.md
+---
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  terminationPolicy: Delete
+  componentSpecs:
+    - name: postgresql
+      componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+  labels:
+    app: ${{ defaults.app_name }}-pg-init
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-init
+spec:
+  activeDeadlineSeconds: 600
+  backoffLimit: 5
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pg-init
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 300); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null
+              if ! psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='maxun'" | grep -qx 1; then
+                psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE "maxun";'
+              fi
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-appvn-frontendvn-startvn-sh: |
+    #!/bin/sh
+    set -eu
+    BACKEND="${VITE_BACKEND_URL:-${BACKEND_URL:-http://localhost:8080}}"
+    rm -rf /tmp/maxun-build
+    cp -R /app/build /tmp/maxun-build
+    grep -rl '__VITE_BACKEND_URL__' /tmp/maxun-build 2>/dev/null | xargs -r sed -i "s|__VITE_BACKEND_URL__|${BACKEND}|g"
+    exec serve -s /tmp/maxun-build -l "${FRONTEND_PORT:-5173}"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-s3-proxy
+  labels:
+    app: ${{ defaults.app_name }}-s3-proxy
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-s3-proxy
+data:
+  vn-appvn-s3vn-proxyvn-servervn-js: |
+    const http = require('http');
+    const { Client } = require('minio');
+
+    const port = parseInt(process.env.PORT || '8080', 10);
+    const bucket = process.env.S3_BUCKET;
+    const accessKey = process.env.S3_ACCESS_KEY_ID;
+    const maxBody = 64 * 1024 * 1024;
+    const client = new Client({
+      endPoint: process.env.OBJECT_STORAGE_ENDPOINT,
+      port: parseInt(process.env.OBJECT_STORAGE_PORT || '80', 10),
+      useSSL: false,
+      accessKey,
+      secretKey: process.env.S3_SECRET_ACCESS_KEY,
+    });
+
+    function readBody(req) {
+      return new Promise((resolve, reject) => {
+        const chunks = [];
+        let size = 0;
+        req.on('data', (chunk) => {
+          size += chunk.length;
+          if (size > maxBody) {
+            reject(Object.assign(new Error('Payload too large'), { statusCode: 413 }));
+            req.destroy();
+            return;
+          }
+          chunks.push(chunk);
+        });
+        req.on('end', () => resolve(Buffer.concat(chunks)));
+        req.on('error', reject);
+      });
+    }
+
+    function xmlError(res, status, code, message) {
+      res.writeHead(status, { 'Content-Type': 'application/xml' });
+      res.end(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code><Message>${message}</Message></Error>`);
+    }
+
+    function authorized(req) {
+      const auth = req.headers.authorization || '';
+      return auth.startsWith('AWS4-HMAC-SHA256 ') && auth.includes(`Credential=${accessKey}/`);
+    }
+
+    function contentType(stat, key) {
+      const meta = stat.metaData || {};
+      return meta['content-type'] || meta['Content-Type'] || (key.startsWith('maxun-run-screenshots/') ? 'image/png' : 'application/octet-stream');
+    }
+
+    async function sendObject(req, res, key) {
+      const stat = await client.statObject(bucket, key);
+      const headers = {
+        'Content-Type': contentType(stat, key),
+        'Content-Length': String(stat.size),
+        'Cache-Control': 'private, max-age=300',
+      };
+      if (req.method === 'HEAD') {
+        res.writeHead(200, headers);
+        res.end();
+        return;
+      }
+      const stream = await client.getObject(bucket, key);
+      res.writeHead(200, headers);
+      stream.on('error', () => res.destroy());
+      stream.pipe(res);
+    }
+
+    const server = http.createServer(async (req, res) => {
+      try {
+        const url = new URL(req.url, 'http://localhost');
+        const segments = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+
+        if (req.method === 'GET' && url.pathname === '/healthz') {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end('ok');
+          return;
+        }
+
+        if (segments[0] === 'maxun-public') {
+          if (req.method !== 'GET' && req.method !== 'HEAD') {
+            xmlError(res, 405, 'MethodNotAllowed', 'Read only endpoint');
+            return;
+          }
+          if (segments[1] !== 'maxun-run-screenshots' || segments.length < 4) {
+            xmlError(res, 404, 'NoSuchKey', 'Object not found');
+            return;
+          }
+          await sendObject(req, res, segments.slice(1).join('/'));
+          return;
+        }
+
+        if (!authorized(req)) {
+          xmlError(res, 403, 'AccessDenied', 'Access Denied');
+          return;
+        }
+
+        if (segments.length === 0) {
+          xmlError(res, 400, 'InvalidRequest', 'Bucket is required');
+          return;
+        }
+
+        const logicalBucket = segments[0];
+        if (segments.length === 1) {
+          if (req.method === 'GET' && url.searchParams.has('location')) {
+            res.writeHead(200, { 'Content-Type': 'application/xml' });
+            res.end('<LocationConstraint xmlns="http://s3.amazonaws.com/doc/2006-03-01/">us-east-1</LocationConstraint>');
+            return;
+          }
+          if (req.method === 'HEAD') {
+            res.writeHead(200);
+            res.end();
+            return;
+          }
+          if (req.method === 'PUT') {
+            await readBody(req);
+            res.writeHead(url.searchParams.has('policy') ? 204 : 200);
+            res.end();
+            return;
+          }
+          if (req.method === 'DELETE') {
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+          xmlError(res, 405, 'MethodNotAllowed', 'Unsupported bucket operation');
+          return;
+        }
+
+        const key = [logicalBucket, ...segments.slice(1)].join('/');
+        if (req.method === 'PUT') {
+          const body = await readBody(req);
+          const metadata = {};
+          if (req.headers['content-type']) {
+            metadata['Content-Type'] = req.headers['content-type'];
+          }
+          const result = await client.putObject(bucket, key, body, body.length, metadata);
+          res.writeHead(200, { ETag: `"${result.etag}"` });
+          res.end();
+          return;
+        }
+        if (req.method === 'GET' || req.method === 'HEAD') {
+          await sendObject(req, res, key);
+          return;
+        }
+        if (req.method === 'DELETE') {
+          await client.removeObject(bucket, key);
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        xmlError(res, 405, 'MethodNotAllowed', 'Unsupported object operation');
+      } catch (error) {
+        if (res.headersSent) {
+          res.destroy();
+          return;
+        }
+        if (error && error.statusCode === 413) {
+          xmlError(res, 413, 'EntityTooLarge', 'Payload exceeds compatibility proxy limit');
+          return;
+        }
+        const code = error && (error.code || error.name) ? (error.code || error.name) : 'InternalError';
+        const status = code === 'NoSuchKey' || code === 'NotFound' || code === 'NoSuchObject' ? 404 : 500;
+        xmlError(res, status, code, error && error.message ? error.message : 'Storage operation failed');
+      }
+    });
+
+    server.listen(port, '0.0.0.0', () => {
+      console.log(`Maxun S3 compatibility proxy listening on port ${port}`);
+    });
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: getmaxun/maxun-frontend:v0.1.2@sha256:dd1cb448dc8e0024a03e0fea03d5219d6e5de09aac980c5afbd811b742889e7a
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/getmaxun/maxun/blob/v0.1.2/docker-compose.yml
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: getmaxun/maxun-frontend:v0.1.2@sha256:dd1cb448dc8e0024a03e0fea03d5219d6e5de09aac980c5afbd811b742889e7a
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - exec /bin/sh /app/frontend/start.sh
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: FRONTEND_PORT
+              value: '5173'
+            - name: PUBLIC_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: BACKEND_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: VITE_BACKEND_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: VITE_PUBLIC_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: HOME
+              value: /tmp
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 5173
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /app/frontend/start.sh
+              subPath: vn-appvn-frontendvn-startvn-sh
+              readOnly: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-backend
+  annotations:
+    originImageName: getmaxun/maxun-backend:v0.1.2@sha256:14a97c16987eb99507be029d97cff3e2a62e45cd7c4c691094f8557c5f440cb6
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/getmaxun/maxun/blob/v0.1.2/docker-compose.yml
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-backend
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-backend
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-postgresql
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 300); do
+                if psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d maxun -tAc "SELECT 1" 2>/dev/null | grep -qx 1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              exit 1
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+        - name: wait-for-s3-proxy
+          image: getmaxun/maxun-backend:v0.1.2@sha256:14a97c16987eb99507be029d97cff3e2a62e45cd7c4c691094f8557c5f440cb6
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: S3_PROXY_HOST
+              value: ${{ defaults.app_name }}-s3-proxy
+            - name: S3_PROXY_PORT
+              value: '80'
+          command:
+            - node
+            - -e
+            - |
+              const http = require('http');
+              const options = { host: process.env.S3_PROXY_HOST, port: parseInt(process.env.S3_PROXY_PORT || '80', 10), path: '/healthz', timeout: 3000 };
+              const deadline = Date.now() + 300000;
+              const retry = () => {
+                if (Date.now() >= deadline) process.exit(1);
+                setTimeout(check, 2000);
+              };
+              const check = () => {
+                const req = http.get(options, (res) => {
+                  res.resume();
+                  if (res.statusCode === 200) process.exit(0);
+                  retry();
+                });
+                req.on('error', retry);
+                req.on('timeout', () => req.destroy());
+              };
+              check();
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+      containers:
+        - name: ${{ defaults.app_name }}-backend
+          image: getmaxun/maxun-backend:v0.1.2@sha256:14a97c16987eb99507be029d97cff3e2a62e45cd7c4c691094f8557c5f440cb6
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: BACKEND_PORT
+              value: '8080'
+            - name: BACKEND_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: PUBLIC_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: JWT_SECRET
+              value: ${{ defaults.jwt_secret }}
+            - name: ENCRYPTION_KEY
+              value: ${{ defaults.encryption_key }}
+            - name: SESSION_SECRET
+              value: ${{ defaults.session_secret }}
+            - name: DB_NAME
+              value: maxun
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DB_SSL
+              value: 'false'
+            - name: MINIO_ENDPOINT
+              value: ${{ defaults.app_name }}-s3-proxy
+            - name: MINIO_PORT
+              value: '80'
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: MINIO_ACCESS_KEY
+              value: $(S3_ACCESS_KEY_ID)
+            - name: MINIO_SECRET_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            - name: MINIO_PUBLIC_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}/maxun-public
+            - name: DOCUMENT_BUCKET_NAME
+              value: maxun-documents
+            - name: BROWSER_WS_HOST
+              value: ${{ defaults.app_name }}-browser
+            - name: BROWSER_WS_PORT
+              value: '3001'
+            - name: BROWSER_HEALTH_PORT
+              value: '3002'
+            - name: BROWSER_SERVICE_TOKEN
+              value: ${{ defaults.browser_service_token }}
+            - name: PLAYWRIGHT_BROWSERS_PATH
+              value: /ms-playwright
+            - name: PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD
+              value: '0'
+            - name: CHROMIUM_FLAGS
+              value: --disable-gpu --no-sandbox --headless=new
+            - name: MAXUN_TELEMETRY
+              value: 'false'
+            - name: LOGS_PATH
+              value: /tmp
+            - name: HOME
+              value: /tmp
+            - name: CI
+              value: 'true'
+            - name: CONTAINER
+              value: 'true'
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 51Mi
+            limits:
+              cpu: '1'
+              memory: 512Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-s3-proxy
+  annotations:
+    originImageName: getmaxun/maxun-backend:v0.1.2@sha256:14a97c16987eb99507be029d97cff3e2a62e45cd7c4c691094f8557c5f440cb6
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.object-storage-compatibility-proxy-source: https://github.com/getmaxun/maxun/blob/v0.1.2/server/src/storage/mino.ts
+  labels:
+    app: ${{ defaults.app_name }}-s3-proxy
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-s3-proxy
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-s3-proxy
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-s3-proxy
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}-s3-proxy
+          image: getmaxun/maxun-backend:v0.1.2@sha256:14a97c16987eb99507be029d97cff3e2a62e45cd7c4c691094f8557c5f440cb6
+          imagePullPolicy: IfNotPresent
+          command:
+            - node
+            - /app/s3-proxy/server.js
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PORT
+              value: '8080'
+            - name: OBJECT_STORAGE_ENDPOINT
+              value: object-storage.objectstorage-system.svc.cluster.local
+            - name: OBJECT_STORAGE_PORT
+              value: '80'
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: HOME
+              value: /tmp
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-s3-proxy-cm
+              mountPath: /app/s3-proxy/server.js
+              subPath: vn-appvn-s3vn-proxyvn-servervn-js
+              readOnly: true
+      volumes:
+        - name: ${{ defaults.app_name }}-s3-proxy-cm
+          configMap:
+            name: ${{ defaults.app_name }}-s3-proxy
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-browser
+  annotations:
+    originImageName: getmaxun/maxun-browser:v0.0.3@sha256:35a43529c97b5b41aa49d5d18d10ee25abe7f1ae09c2170aa0ee5b22a5be0e63
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/getmaxun/maxun/blob/v0.1.2/browser/Dockerfile
+  labels:
+    app: ${{ defaults.app_name }}-browser
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-browser
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-browser
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-browser
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-browser
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}-browser
+          image: getmaxun/maxun-browser:v0.0.3@sha256:35a43529c97b5b41aa49d5d18d10ee25abe7f1ae09c2170aa0ee5b22a5be0e63
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: BROWSER_WS_PORT
+              value: '3001'
+            - name: BROWSER_HEALTH_PORT
+              value: '3002'
+            - name: BROWSER_WS_HOST
+              value: ${{ defaults.app_name }}-browser
+            - name: BROWSER_SERVICE_TOKEN
+              value: ${{ defaults.browser_service_token }}
+            - name: PLAYWRIGHT_BROWSERS_PATH
+              value: /ms-playwright
+            - name: HOME
+              value: /tmp
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: ws
+              containerPort: 3001
+              protocol: TCP
+            - name: health
+              containerPort: 3002
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 25Mi
+            limits:
+              cpu: '1'
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-devvn-shm
+              mountPath: /dev/shm
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-devvn-shm
+        annotations:
+          path: /dev/shm
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}-browser
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-browser
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-backend
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-backend
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-s3-proxy
+  labels:
+    app: ${{ defaults.app_name }}-s3-proxy
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-s3-proxy
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-s3-proxy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-browser
+  labels:
+    app: ${{ defaults.app_name }}-browser
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-browser
+spec:
+  type: ClusterIP
+  ports:
+    - name: ws
+      port: 3001
+      targetPort: ws
+      protocol: TCP
+    - name: health
+      port: 3002
+      targetPort: health
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-browser
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-backend
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /auth
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /storage
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /record
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /workflow
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /robot
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /proxy
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /api-docs
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /api
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /webhook
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-backend-ws
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+    nginx.ingress.kubernetes.io/backend-protocol: WS
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /socket.io
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-s3-proxy
+  labels:
+    app: ${{ defaults.app_name }}-s3-proxy
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-s3-proxy
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /maxun-public
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-s3-proxy
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/maxun/logo.png
+  name: Maxun
+  type: link
