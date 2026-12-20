@@ -1,0 +1,1767 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: certo
+  annotations:
+    docker-to-sealos.database-mode: optional-managed
+spec:
+  title: Certo
+  url: https://certo.schroedinger-hat.org
+  gitRepo: https://github.com/Schroedinger-Hat/certo
+  author: Schroedinger Hat
+  description: Self-hosted Open Badges 3.0 and Verifiable Credentials platform with a Strapi backend, Nuxt frontend, PostgreSQL or SQLite storage, and local or S3-compatible uploads.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/certo/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/certo/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/certo/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: certo-${{ random(8) }}
+    app_host:
+      type: string
+      value: certo-${{ random(8) }}
+    jwt_secret:
+      type: string
+      value: ${{ random(64) }}
+    admin_jwt_secret:
+      type: string
+      value: ${{ random(64) }}
+    app_keys:
+      type: string
+      value: ${{ random(64) }},${{ random(64) }}
+    api_token_salt:
+      type: string
+      value: ${{ random(64) }}
+    transfer_token_salt:
+      type: string
+      value: ${{ random(64) }}
+    encryption_key:
+      type: string
+      value: ${{ base64(random(32)) }}
+  inputs:
+    use_postgresql:
+      description: Deploy a managed KubeBlocks PostgreSQL database for Certo. Disable to keep credentials, achievements, and issuance data in the SQLite database on the persistent application volume.
+      type: boolean
+      required: false
+      default: 'true'
+    enable_s3_storage:
+      description: Store uploaded badge and profile images in a public-read Sealos object storage bucket. Disable to keep uploads on a persistent local volume.
+      type: boolean
+      required: false
+      default: 'false'
+  i18n:
+    zh:
+      description: 开源自托管 Open Badges 3.0 与可验证凭证平台，包含 Strapi 后端、Nuxt 前端、PostgreSQL 或 SQLite 数据库，并支持本地或 S3 兼容文件上传。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/certo/README_zh.md
+      inputs:
+        use_postgresql:
+          description: 部署托管 KubeBlocks PostgreSQL 数据库保存凭证、成就与签发数据。关闭后使用持久化应用卷上的 SQLite 数据库。
+        enable_s3_storage:
+          description: 使用公开读取的 Sealos 对象存储桶保存徽章与个人资料图片。关闭后将上传文件保存在持久化本地卷中。
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: publicRead
+${{ else() }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-storage-mode
+  labels:
+    app: ${{ defaults.app_name }}-storage-mode
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage-mode
+data:
+  storageMode: local
+${{ endif() }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-backend
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+data:
+  vn-appvn-databasevn-migrationsvn-2026vn-08vn-06vn-addvn-profilevn-ownervn-js: |
+    'use strict';
+
+    module.exports = {
+      async up(knex) {
+        if (!(await knex.schema.hasTable('profiles'))) {
+          return;
+        }
+        if (await knex.schema.hasColumn('profiles', 'owner_id')) {
+          return;
+        }
+        return knex.schema.table('profiles', (table) => {
+          table.integer('owner_id').nullable().unsigned();
+          table.foreign('owner_id').references('id').inTable('up_users').onDelete('SET NULL');
+          table.index('owner_id');
+        });
+      },
+      async down(knex) {
+        if (!(await knex.schema.hasTable('profiles'))) {
+          return;
+        }
+        if (!(await knex.schema.hasColumn('profiles', 'owner_id'))) {
+          return;
+        }
+        return knex.schema.table('profiles', (table) => {
+          table.dropForeign('owner_id');
+          table.dropColumn('owner_id');
+        });
+      },
+    };
+  vn-appvn-distvn-srcvn-indexvn-js: |
+    "use strict";
+    Object.defineProperty(exports, "__esModule", { value: true });
+    const seed_data_1 = require("./bootstrap/seed-data");
+    const permissions_setup_1 = require("./bootstrap/permissions-setup");
+    const default_credentials_warning_1 = require("./bootstrap/default-credentials-warning");
+    const routes_1 = require("./monitoring/routes");
+    const event_bus_1 = require("./utils/event-bus");
+    /**
+     * Main entry point for the Strapi application
+     */
+    exports.default = {
+        /**
+         * An asynchronous register function that runs before
+         * your application is initialized.
+         *
+         * This gives you an opportunity to extend code.
+         */
+        register({ strapi }) {
+            // Must happen here, not in bootstrap(): Strapi finalizes routing
+            // (server.initRouting()) partway through its own bootstrap(), before
+            // this app's bootstrap({ strapi }) hook runs - see monitoring/routes.ts.
+            (0, routes_1.registerMonitoringRoutes)(strapi);
+            const credentialController = strapi.controller('api::credential.credential');
+            if (credentialController && typeof credentialController.revoke === 'function') {
+                const originalRevoke = credentialController.revoke;
+                credentialController.revoke = async (ctx) => {
+                    const { id } = ctx.params;
+                    const existing = id
+                        ? await strapi.entityService.findOne('api::credential.credential', id, {
+                            status: 'published',
+                            populate: ['statusList'],
+                        })
+                        : null;
+                    const result = await originalRevoke(ctx);
+                    if (result && result.success && existing && existing.statusList && existing.statusListIndex != null) {
+                        const revocationListService = strapi.service('api::revocation-list.revocation-list');
+                        await revocationListService.revokeCredentialInStatusList(existing.statusList.id, existing.statusListIndex);
+                    }
+                    return result;
+                };
+            }
+        },
+        /**
+         * An asynchronous bootstrap function that runs before
+         * your application gets started.
+         *
+         * This gives you an opportunity to set up your data model,
+         * run jobs, or perform some special logic.
+         */
+        async bootstrap({ strapi }) {
+            // Initialize event bus (in-memory by default, Redis can be configured via EVENT_BUS_PROVIDER=redis)
+            const eventBus = await (0, event_bus_1.createEventBus)({
+                provider: process.env.EVENT_BUS_PROVIDER,
+            });
+            // Attach to strapi singleton for access from services
+            strapi.eventBus = eventBus;
+            // Subscribe webhook dispatcher to all domain events
+            const setupWebhookConsumer = async () => {
+                const webhookDispatcher = strapi.service('api::webhook-subscription.dispatch');
+                const webhookEvents = [
+                    'credential.created',
+                    'credential.issued',
+                    'credential.updated',
+                    'credential.expired',
+                    'credential.revoked',
+                    'credential.renewed',
+                    'credential.deleted',
+                    'badge.created',
+                    'badge.updated',
+                    'badge.deleted',
+                    'issuer.created',
+                    'issuer.updated',
+                    'achievement.created',
+                ];
+                for (const eventName of webhookEvents) {
+                    eventBus.subscribe(eventName, async (event) => {
+                        try {
+                            await webhookDispatcher.dispatchEvent(eventName, event.data);
+                        }
+                        catch (error) {
+                            strapi.log.error(`[event-bus] webhook dispatch failed for ${eventName}:`, error.message);
+                            throw error; // Re-throw so event bus retries
+                        }
+                    });
+                }
+                // Start the consumer (processes events from queue/stream)
+                await eventBus.startConsumer();
+                strapi.log.info('[event-bus] webhook consumer started');
+            };
+            try {
+                await setupWebhookConsumer();
+            }
+            catch (error) {
+                strapi.log.error('[bootstrap] event bus setup failed:', error.message);
+            }
+            // Seed development data (only creates data if it doesn't exist)
+            await (0, seed_data_1.seedDevelopmentData)(strapi);
+            // Setup all permissions (public, authenticated roles)
+            await (0, permissions_setup_1.setupPermissions)(strapi);
+            // Warn on every boot if the default admin credentials are still active,
+            // regardless of environment (see bootstrap/default-credentials-warning.ts)
+            await (0, default_credentials_warning_1.warnIfDefaultAdminCredentials)(strapi);
+            // Schedule daily credential expiration scan.
+            // Run once at startup (30s delay to let Strapi fully settle) and then every 24h.
+            const runExpirationCheck = async () => {
+                try {
+                    const scanner = strapi.service('api::credential.expiration-scanner');
+                    await scanner.runDailyCheck();
+                }
+                catch (err) {
+                    strapi.log.error('[bootstrap] Expiration scanner error:', { error: err.message });
+                }
+            };
+            setTimeout(runExpirationCheck, 30000);
+            setInterval(runExpirationCheck, 24 * 60 * 60 * 1000);
+            // Schedule daily check for pending scheduled issuances.
+            // Runs on startup (30s delay) then every 24h — processes any issuances due today.
+            const runScheduledIssuanceCheck = async () => {
+                try {
+                    const scanner = strapi.service('api::scheduled-issuance.scheduled-issuance-scanner');
+                    await scanner.runDailyCheck();
+                }
+                catch (err) {
+                    strapi.log.error('[bootstrap] Scheduled issuance scanner error:', { error: err.message });
+                }
+            };
+            setTimeout(runScheduledIssuanceCheck, 35000);
+            setInterval(runScheduledIssuanceCheck, 24 * 60 * 60 * 1000);
+        },
+    };
+  vn-appvn-distvn-srcvn-bootstrapvn-permissionsvn-setupvn-js: |
+    "use strict";
+    /**
+     * Permission setup for Strapi v5
+     * Creates and enables permissions for authenticated users
+     */
+    Object.defineProperty(exports, "__esModule", { value: true });
+    exports.setupPermissions = void 0;
+    // Permissions to enable for authenticated users
+    const AUTHENTICATED_PERMISSIONS = [
+        // Profile permissions
+        'api::profile.profile.find',
+        'api::profile.profile.findOne',
+        'api::profile.profile.create',
+        'api::profile.profile.update',
+        'api::profile.profile.delete',
+        'api::profile.profile.me',
+        'api::profile.profile.myIssuedCredentials',
+        'api::profile.profile.myReceivedCredentials',
+        'api::profile.profile.findIssuedCredentials',
+        'api::profile.profile.findReceivedCredentials',
+        'api::profile.profile.exportMyData',
+        'api::profile.profile.importMyData',
+        'api::profile.profile.deleteMyData',
+        'api::profile.profile.dashboardStats',
+        // Achievement permissions
+        'api::achievement.achievement.find',
+        'api::achievement.achievement.findOne',
+        'api::achievement.achievement.create',
+        'api::achievement.achievement.update',
+        'api::achievement.achievement.delete',
+        'api::achievement.achievement.credentials',
+        // Credential permissions
+        'api::credential.credential.find',
+        'api::credential.credential.findOne',
+        'api::credential.credential.create',
+        'api::credential.credential.update',
+        'api::credential.credential.delete',
+        'api::credential.credential.issue',
+        'api::credential.credential.batchIssue',
+        'api::credential.credential.verify',
+        'api::credential.credential.validate',
+        'api::credential.credential.revoke',
+        'api::credential.credential.import',
+        'api::credential.credential.export',
+        'api::credential.credential.certificate',
+        'api::credential.credential.renew',
+        'api::credential.credential.expirationCheck',
+        // Scheduled issuance permissions
+        'api::scheduled-issuance.scheduled-issuance.create',
+        'api::scheduled-issuance.scheduled-issuance.find',
+        'api::scheduled-issuance.scheduled-issuance.cancel',
+        'api::scheduled-issuance.scheduled-issuance.runCheck',
+        // Evidence permissions
+        'api::evidence.evidence.find',
+        'api::evidence.evidence.findOne',
+        'api::evidence.evidence.create',
+        'api::evidence.evidence.update',
+        'api::evidence.evidence.delete',
+        // Endorsement permissions
+        'api::endorsement.endorsement.find',
+        'api::endorsement.endorsement.findOne',
+        'api::endorsement.endorsement.create',
+        'api::endorsement.endorsement.update',
+        'api::endorsement.endorsement.delete',
+        'api::endorsement.endorsement.verify',
+        // Webhook subscription management
+        'api::webhook-subscription.webhook-subscription.find',
+        'api::webhook-subscription.webhook-subscription.findOne',
+        'api::webhook-subscription.webhook-subscription.create',
+        'api::webhook-subscription.webhook-subscription.update',
+        'api::webhook-subscription.webhook-subscription.delete',
+    ];
+    // Permissions to enable for the issuer role
+    const ISSUER_PERMISSIONS = [
+        // Webhook subscription management
+        'api::webhook-subscription.webhook-subscription.find',
+        'api::webhook-subscription.webhook-subscription.findOne',
+        'api::webhook-subscription.webhook-subscription.create',
+        'api::webhook-subscription.webhook-subscription.update',
+        'api::webhook-subscription.webhook-subscription.delete',
+        // Credential permissions
+        'api::credential.credential.find',
+        'api::credential.credential.findOne',
+        'api::credential.credential.create',
+        'api::credential.credential.update',
+        'api::credential.credential.delete',
+        'api::credential.credential.issue',
+        'api::credential.credential.batchIssue',
+        'api::credential.credential.validate',
+        'api::credential.credential.verify',
+        'api::credential.credential.import',
+        'api::credential.credential.export',
+        'api::credential.credential.revoke',
+        'api::credential.credential.renew',
+        'api::profile.profile.find',
+        'api::profile.profile.findOne',
+        'api::profile.profile.me',
+        'api::profile.profile.myIssuedCredentials',
+        'api::profile.profile.myReceivedCredentials',
+        'api::profile.profile.exportMyData',
+        'api::profile.profile.importMyData',
+        'api::profile.profile.deleteMyData',
+        'api::profile.profile.dashboardStats',
+        // Achievement permissions
+        'api::achievement.achievement.find',
+        'api::achievement.achievement.findOne',
+        'api::achievement.achievement.create',
+        'api::achievement.achievement.update',
+        'api::achievement.achievement.delete',
+    ];
+    // Permissions to enable for the reviewer role: read/verify everything,
+    // no create/update/delete.
+    const REVIEWER_PERMISSIONS = [
+        'api::profile.profile.find',
+        'api::profile.profile.findOne',
+        'api::achievement.achievement.find',
+        'api::achievement.achievement.findOne',
+        'api::credential.credential.find',
+        'api::credential.credential.findOne',
+        'api::credential.credential.verify',
+        'api::credential.credential.validate',
+        'api::evidence.evidence.find',
+        'api::evidence.evidence.findOne',
+    ];
+    // Permissions to enable for the viewer role: read-only, narrower than
+    // reviewer (no evidence, no verify beyond what's already public).
+    const VIEWER_PERMISSIONS = [
+        'api::profile.profile.find',
+        'api::profile.profile.findOne',
+        'api::achievement.achievement.find',
+        'api::achievement.achievement.findOne',
+        'api::credential.credential.find',
+        'api::credential.credential.findOne',
+    ];
+    // Permissions to enable for public users
+    const PUBLIC_PERMISSIONS = [
+        // Profile - read only
+        'api::profile.profile.find',
+        'api::profile.profile.findOne',
+        'api::profile.profile.findIssuedCredentials',
+        'api::profile.profile.findReceivedCredentials',
+        // Achievement - read only
+        'api::achievement.achievement.find',
+        'api::achievement.achievement.findOne',
+        'api::achievement.achievement.credentials',
+        // Credential - read and verify
+        'api::credential.credential.find',
+        'api::credential.credential.findOne',
+        'api::credential.credential.verify',
+        'api::credential.credential.validate',
+        'api::credential.credential.certificate',
+        // Evidence - read only
+        'api::evidence.evidence.find',
+        'api::evidence.evidence.findOne',
+        // Endorsement - read and verify
+        'api::endorsement.endorsement.find',
+        'api::endorsement.endorsement.findOne',
+        'api::endorsement.endorsement.verify',
+    ];
+    /**
+     * Setup permissions for a specific role
+     */
+    async function setupRolePermissions(strapi, roleType, permissions) {
+        var _a;
+        strapi.log.info(`[Permissions] Setting up ${roleType} permissions...`);
+        // Get the role
+        const role = await strapi
+            .query('plugin::users-permissions.role')
+            .findOne({ where: { type: roleType } });
+        if (!role) {
+        strapi.log.info(`[Permissions] ${roleType} role not found`);
+            return;
+        }
+        let created = 0;
+        let linked = 0;
+        for (const action of permissions) {
+            try {
+                // Check if permission exists
+                let permission = await strapi
+                    .query('plugin::users-permissions.permission')
+                    .findOne({ where: { action } });
+                // Create permission if it doesn't exist
+                if (!permission) {
+                    permission = await strapi
+                        .query('plugin::users-permissions.permission')
+                        .create({ data: { action } });
+                    created++;
+                }
+                // Check if permission is already linked to role
+                const existingLink = await strapi.db.query('plugin::users-permissions.permission').findOne({
+                    where: {
+                        action,
+                    },
+                    populate: ['role'],
+                });
+                // Link permission to role if not already linked
+                const isLinked = ((_a = existingLink === null || existingLink === void 0 ? void 0 : existingLink.role) === null || _a === void 0 ? void 0 : _a.id) === role.id;
+                if (!isLinked) {
+                    // Use raw query to create the link
+                    await strapi.db.connection.raw(`
+              INSERT INTO up_permissions_role_lnk (permission_id, role_id, permission_ord)
+              VALUES (?, ?, 1)
+              ON CONFLICT DO NOTHING
+            `, [permission.id, role.id]);
+                    linked++;
+                }
+            }
+            catch (error) {
+                // Ignore duplicate key errors
+                if (!String(error).includes('duplicate key')) {
+                    strapi.log.warn(`[Permissions] Could not set ${action}: ${error instanceof Error ? error.message : error}`);
+                }
+            }
+        }
+        strapi.log.info(`[Permissions] ${roleType}: created ${created} permissions, linked ${linked} to role`);
+    }
+    /**
+     * Main permission setup function
+     */
+    async function setupPermissions(strapi) {
+        strapi.log.info('[Permissions] Starting permission setup...');
+        try {
+            // Setup authenticated permissions
+            await setupRolePermissions(strapi, 'authenticated', AUTHENTICATED_PERMISSIONS);
+            // Setup public permissions
+            await setupRolePermissions(strapi, 'public', PUBLIC_PERMISSIONS);
+            // Setup issuer permissions (no-ops with a log message if no 'issuer' role exists yet)
+            await setupRolePermissions(strapi, 'issuer', ISSUER_PERMISSIONS);
+            // Reviewer/viewer: same no-op-until-the-role-exists caveat as issuer -
+            // these lists are inert until an admin creates matching roles in the
+            // admin panel (Settings > Users & Permissions > Roles). See
+            // docs/known-issues-and-dev-notes.md and docs/security.md.
+            await setupRolePermissions(strapi, 'reviewer', REVIEWER_PERMISSIONS);
+            await setupRolePermissions(strapi, 'viewer', VIEWER_PERMISSIONS);
+            strapi.log.info('[Permissions] Permission setup complete');
+        }
+        catch (error) {
+            strapi.log.error(`[Permissions] Error setting up permissions: ${error instanceof Error ? error.message : error}`);
+        }
+    }
+    exports.setupPermissions = setupPermissions;
+    exports.default = setupPermissions;
+  vn-appvn-distvn-srcvn-apivn-revocationvn-listvn-servicesvn-revocationvn-listvn-js: |
+    "use strict";
+    /**
+     * revocation-list service
+     */
+    var __importDefault = (this && this.__importDefault) || function (mod) {
+        return (mod && mod.__esModule) ? mod : { "default": mod };
+    };
+    Object.defineProperty(exports, "__esModule", { value: true });
+    exports.revocationListExtension = void 0;
+    const strapi_1 = require("@strapi/strapi");
+    const utils_1 = require("@strapi/utils");
+    const crypto_1 = __importDefault(require("crypto"));
+    const { ApplicationError } = utils_1.errors;
+    const STATUS_LIST_UID = 'api::revocation-list.revocation-list';
+    // Update draft and published rows in place so republishing does not replace the
+    // published numeric row id that credentials point at.
+    const updateStatusListRows = async (strapi, statusList, data) => {
+        const rows = await strapi.db.query(STATUS_LIST_UID).findMany({
+            where: { documentId: statusList.documentId },
+            select: ['id'],
+        });
+        for (const row of rows) {
+            await strapi.db.query(STATUS_LIST_UID).update({
+                where: { id: row.id },
+                data,
+            });
+        }
+    };
+    // Exported separately (not just inline in createCoreService below) so unit
+    // tests can call it directly against a lightweight fake `strapi` without
+    // going through Strapi's core service factory, which needs a real app
+    // instance (strapi.contentType(), etc.) to construct the base CRUD methods.
+    const revocationListExtension = ({ strapi }) => ({
+        /**
+         * Check if a credential has been revoked in any revocation list
+         */
+        async checkCredentialStatus(credentialId) {
+            try {
+                // Find the credential to get the issuer
+                const credential = await strapi.db.query('api::credential.credential').findOne({
+                    where: { credentialId },
+                    populate: ['issuer']
+                });
+                if (!credential) {
+                    throw new ApplicationError('Credential not found');
+                }
+                // If the credential is directly marked as revoked
+                if (credential.revoked) {
+                    return {
+                        revoked: true,
+                        reason: credential.revocationReason || 'Credential has been revoked'
+                    };
+                }
+                return { revoked: false };
+            }
+            catch (error) {
+                console.error('Error checking credential status:', error);
+                throw new ApplicationError(`Error checking credential status: ${error.message}`);
+            }
+        },
+        /**
+         * Check if a credential is revoked in a specific status list.
+         *
+         * Known simplification: encodedList is a comma-separated list of revoked
+         * indices, not a real StatusList2021 GZIP+base64 bitstring. Fine as an
+         * internal representation for a single-instance deployment; a real
+         * bitstring encoding (for publishing a standards-compliant status list
+         * credential externally) is a separate, larger task.
+         */
+        async checkStatusInList(statusList, statusListIndex) {
+            try {
+                const encodedList = statusList.encodedList;
+                if (!encodedList)
+                    return false;
+                const revokedIndices = encodedList.split(',').map(i => parseInt(i.trim(), 10));
+                return revokedIndices.includes(statusListIndex);
+            }
+            catch (error) {
+                console.error('Error checking status in list:', error);
+                return false;
+            }
+        },
+        /**
+         * Create a new status list credential for an issuer
+         */
+        async createStatusListCredential(issuerId, purpose = 'revocation') {
+            try {
+                // Find the issuer
+                const issuer = await strapi.entityService.findOne('api::profile.profile', issuerId, { status: 'published' });
+                if (!issuer) {
+                    throw new ApplicationError('Issuer not found');
+                }
+                // Create a unique ID for the status list credential
+                const statusListId = `urn:uuid:${crypto_1.default.randomUUID()}`;
+                // Create an empty status list
+                const statusList = await strapi.entityService.create(STATUS_LIST_UID, {
+                    data: {
+                        issuer: issuer.id,
+                        statusListCredential: statusListId,
+                        statusPurpose: purpose,
+                        encodedList: '', // Empty list to start
+                        nextIndex: 0,
+                        lastUpdated: new Date(),
+                        publishedAt: new Date()
+                    }
+                });
+                return statusList;
+            }
+            catch (error) {
+                console.error('Error creating status list credential:', error);
+                throw new ApplicationError(`Error creating status list credential: ${error.message}`);
+            }
+        },
+        /**
+         * Find the issuer's active revocation list, creating one if this is
+         * their first credential.
+         */
+        async getOrCreateActiveListForIssuer(issuerId) {
+            const issuer = await strapi.entityService.findOne('api::profile.profile', issuerId, { status: 'published' });
+            if (!issuer) {
+                throw new ApplicationError('Issuer not found');
+            }
+            const existing = await strapi.entityService.findMany(STATUS_LIST_UID, {
+                filters: { issuer: { id: issuer.id }, statusPurpose: 'revocation' },
+                status: 'published',
+            });
+            if (existing && existing.length > 0)
+                return existing[0];
+            return this.createStatusListCredential(issuer.id);
+        },
+        /**
+         * Reserve the next available index in a status list for a new credential.
+         */
+        async assignNextIndex(statusListId) {
+            var _a;
+            const statusList = await strapi.entityService.findOne(STATUS_LIST_UID, statusListId, { status: 'published' });
+            if (!statusList) {
+                throw new ApplicationError('Status list not found');
+            }
+            const index = (_a = statusList.nextIndex) !== null && _a !== void 0 ? _a : 0;
+            await updateStatusListRows(strapi, statusList, { nextIndex: index + 1 });
+            return index;
+        },
+        /**
+         * Update a status list to revoke a credential
+         */
+        async revokeCredentialInStatusList(statusListId, statusListIndex) {
+            try {
+                // Find the status list
+                const statusList = await strapi.entityService.findOne(STATUS_LIST_UID, statusListId, { status: 'published' });
+                if (!statusList) {
+                    throw new ApplicationError('Status list not found');
+                }
+                // Update the encoded list to include the new index
+                const encodedList = statusList.encodedList || '';
+                const indices = encodedList ? encodedList.split(',').map(i => parseInt(i.trim())) : [];
+                if (!indices.includes(statusListIndex)) {
+                    indices.push(statusListIndex);
+                }
+                // Update the status list
+                await updateStatusListRows(strapi, statusList, {
+                    encodedList: indices.join(','),
+                    lastUpdated: new Date()
+                });
+                return true;
+            }
+            catch (error) {
+                console.error('Error revoking credential in status list:', error);
+                throw new ApplicationError(`Error revoking credential in status list: ${error.message}`);
+            }
+        }
+    });
+    exports.revocationListExtension = revocationListExtension;
+    exports.default = strapi_1.factories.createCoreService('api::revocation-list.revocation-list', exports.revocationListExtension);
+  vn-appvn-distvn-srcvn-apivn-credentialvn-servicesvn-credentialvn-js: |
+    "use strict";
+    /**
+     * Credential service
+     */
+    var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+        if (k2 === undefined) k2 = k;
+        var desc = Object.getOwnPropertyDescriptor(m, k);
+        if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+          desc = { enumerable: true, get: function() { return m[k]; } };
+        }
+        Object.defineProperty(o, k2, desc);
+    }) : (function(o, m, k, k2) {
+        if (k2 === undefined) k2 = k;
+        o[k2] = m[k];
+    }));
+    var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+        Object.defineProperty(o, "default", { enumerable: true, value: v });
+    }) : function(o, v) {
+        o["default"] = v;
+    });
+    var __importStar = (this && this.__importStar) || function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+    Object.defineProperty(exports, "__esModule", { value: true });
+    const notification_providers_1 = require("./notification-providers");
+    const index_1 = require("./channel-alerts/index");
+    const metrics_1 = require("../../../monitoring/metrics");
+    let statusListQueue = Promise.resolve();
+    const withStatusListLock = (task) => {
+        const result = statusListQueue.then(task, task);
+        statusListQueue = result.catch(() => { });
+        return result;
+    };
+    exports.default = ({ strapi }) => ({
+        /**
+         * Issue a new credential
+         * @param {Object} achievement - The achievement to issue
+         * @param {Object} recipient - The recipient profile
+         * @param {Array} evidence - Optional evidence items
+         * @param {string} expirationDate - Optional expiration date for the credential
+         * @param {number} [actorId] - The users-permissions user id of the caller, for the audit log
+         */
+        async issue(achievement, recipient, evidence = [], expirationDate = undefined, actorId = undefined) {
+            var _a, _b, _c, _d, _e;
+            try {
+                const recipientEntity = await this.findOrCreateRecipientProfile(recipient);
+                // Find or create user associated with the profile
+                await this.findOrCreateUser(recipientEntity);
+                // First-time signing-key creation mirrors the public key onto the
+                // issuer profile, which republishes it with a new numeric row id.
+                let issuerId = (_a = achievement.creator) === null || _a === void 0 ? void 0 : _a.id;
+                if (issuerId) {
+                    const issuerRow = await strapi.db.query('api::profile.profile').findOne({ where: { id: issuerId } });
+                    if (issuerRow) {
+                        await strapi.service('api::profile.issuer-keys').getOrCreateKeyPair(issuerId);
+                        const publishedIssuer = await strapi.db.query('api::profile.profile').findOne({
+                            where: { documentId: issuerRow.documentId, publishedAt: { $notNull: true } },
+                        });
+                        if (publishedIssuer) {
+                            issuerId = publishedIssuer.id;
+                            achievement.creator.id = issuerId;
+                        }
+                    }
+                }
+                // Generate a unique credential ID
+                const credentialId = `urn:uuid:${this.generateUUID()}`;
+                // Prepare the credential payload for signing (excluding proof)
+                const credentialPayload = {
+                    credentialId,
+                    name: achievement.name,
+                    description: achievement.description,
+                    type: ['VerifiableCredential', 'OpenBadgeCredential'],
+                    achievement: achievement.id,
+                    issuer: issuerId,
+                    recipient: recipientEntity.id,
+                    issuanceDate: new Date(),
+                    revoked: false,
+                    publishedAt: new Date(),
+                    ...(expirationDate ? { expirationDate: new Date(expirationDate) } : {})
+                };
+                // Generate cryptographic proof (JWS)
+                const proof = await this.generateProof(credentialPayload.issuer, credentialPayload);
+                // Reserve a slot for this credential in the issuer's revocation
+                // status list (StatusList2021), creating the list on first use.
+                const revocationListService = strapi.service('api::revocation-list.revocation-list');
+                const { statusList, statusListIndex } = await withStatusListLock(async () => {
+                    const activeList = await revocationListService.getOrCreateActiveListForIssuer(credentialPayload.issuer);
+                    const nextIndex = await revocationListService.assignNextIndex(activeList.id);
+                    return { statusList: activeList, statusListIndex: nextIndex };
+                });
+                // Create the credential
+                const credential = await strapi.entityService.create('api::credential.credential', {
+                    data: {
+                        credentialId,
+                        name: achievement.name,
+                        description: achievement.description,
+                        type: ['VerifiableCredential', 'OpenBadgeCredential'],
+                        achievement: achievement.id,
+                        issuer: credentialPayload.issuer,
+                        recipient: recipientEntity.id,
+                        issuanceDate: new Date(),
+                        revoked: false,
+                        publishedAt: new Date(),
+                        proof: [proof],
+                        statusList: statusList.id,
+                        statusListIndex,
+                        ...(expirationDate ? { expirationDate: new Date(expirationDate) } : {})
+                    }
+                });
+                // Explicitly connect the credential to the recipient's profile.
+                // This ensures the bidirectional relationship is updated.
+                if (recipientEntity && recipientEntity.id && credential && credential.id) {
+                    await strapi.entityService.update('api::profile.profile', recipientEntity.id, {
+                        data: {
+                            receivedCredentials: {
+                                connect: [{ id: credential.id }],
+                            },
+                            publishedAt: new Date(),
+                        },
+                    });
+                }
+                // Add evidence if provided
+                if (evidence && evidence.length > 0) {
+                    for (const item of evidence) {
+                        if (item.name || item.description) {
+                            await strapi.entityService.create('api::evidence.evidence', {
+                                data: {
+                                    name: item.name || 'Evidence',
+                                    description: item.description || '',
+                                    credential: credential.id,
+                                    publishedAt: new Date(),
+                                }
+                            });
+                        }
+                    }
+                }
+                // Return the full credential with populated relations
+                const populatedCredential = await strapi.entityService.findOne('api::credential.credential', credential.id, {
+                    status: 'published',
+                    populate: [
+                        'achievement',
+                        'issuer',
+                        'recipient',
+                        'evidence',
+                        'proof'
+                    ],
+                });
+                // Convert to Open Badge format
+                const openBadgeService = strapi.service('api::credential.open-badge');
+                const serializedCredential = await openBadgeService.serializeCredential(credential.id);
+                // Send notification email to recipient
+                let emailSent = false;
+                let emailError = null;
+                try {
+                if (process.env.SMTP_HOST && recipientEntity.email) {
+                        // Check if a user was created for this profile
+                        const user = await strapi.query('plugin::users-permissions.user').findOne({
+                            where: { email: recipientEntity.email }
+                        });
+                        const frontendUrl = strapi.config.get('frontend.url', 'http://localhost:3000');
+                        const notificationProvider = (0, notification_providers_1.getNotificationProvider)(strapi);
+                        await notificationProvider.sendCredentialIssued({
+                            to: recipientEntity.email,
+                            achievement,
+                            credential,
+                            frontendUrl,
+                            user,
+                        });
+                        emailSent = true;
+                    }
+                }
+                catch (e) {
+                    console.error('Failed to send notification email:', e);
+                    emailError = e.message;
+                }
+                // Notify any registered webhook subscriptions. Best-effort: dispatch()
+                // never throws (each delivery is individually caught/logged), so this
+                // can't fail the issuance itself.
+                const webhookDispatcher = strapi.service('api::webhook-subscription.dispatch');
+                await webhookDispatcher.dispatch('credential.issued', {
+                    credentialId: credential.credentialId,
+                    achievementId: achievement.id,
+                    issuerId: credentialPayload.issuer,
+                    recipientId: recipientEntity.id,
+                });
+                // Record who issued this - see known-issues-and-dev-notes.md item 5
+                // (this controller path disables the normal permission check).
+                const auditLog = strapi.service('api::audit-log-entry.audit-log');
+                await auditLog.record({
+                    action: 'credential.issue',
+                    entityType: 'credential',
+                    entityId: credential.id,
+                    actorId,
+                    metadata: { achievementId: achievement.id, recipientId: recipientEntity.id },
+                });
+                metrics_1.credentialsIssuedTotal.inc();
+                // Fan out admin channel alerts (Slack/Teams/Discord) — best-effort, never throws
+                const frontendUrl = strapi.config.get('custom.frontendUrl', 'http://localhost:3000');
+                index_1.channelAlerts.sendCredentialIssued({
+                    credentialId: credential.credentialId,
+                    credentialUrl: `${frontendUrl}/credentials/${encodeURIComponent(credential.credentialId)}`,
+                    achievementName: (_d = (_c = achievement.achievementType) !== null && _c !== void 0 ? _c : achievement.name) !== null && _d !== void 0 ? _d : 'Unknown',
+                    recipientEmail: (_e = recipientEntity.email) !== null && _e !== void 0 ? _e : '',
+                }).catch(() => { });
+                return {
+                    credential: populatedCredential,
+                    openBadge: serializedCredential,
+                    notification: {
+                        sent: emailSent,
+                        error: emailError
+                    }
+                };
+            }
+            catch (error) {
+                console.error('Error issuing credential:', error);
+                throw error;
+            }
+        },
+        /**
+         * Find or create the recipient profile for an incoming credential -
+         * either an existing profile by id, an existing one by email, or a new
+         * bare Recipient profile if neither exists yet. Shared by issue() and by
+         * the profile data-portability service's import path.
+         * @param {Object} recipient - `{ id }` or `{ email, name }`
+         */
+        async findOrCreateRecipientProfile(recipient) {
+            let recipientEntity = null;
+            if (recipient.id && recipient.id !== 0) {
+                recipientEntity = await strapi.entityService.findOne('api::profile.profile', recipient.id, { status: 'published' });
+            }
+            else if (recipient.email) {
+                const existingRecipients = await strapi.entityService.findMany('api::profile.profile', {
+                    filters: { email: recipient.email },
+                    status: 'published',
+                });
+                if (existingRecipients && existingRecipients.length > 0) {
+                    recipientEntity = existingRecipients[0];
+                }
+                else {
+                    recipientEntity = await strapi.entityService.create('api::profile.profile', {
+                        data: {
+                            name: recipient.name,
+                            email: recipient.email,
+                            profileType: 'Recipient',
+                            publishedAt: new Date(),
+                        }
+                    });
+                }
+            }
+            if (!recipientEntity) {
+                throw new Error('Unable to find or create recipient profile');
+            }
+            return recipientEntity;
+        },
+        /**
+         * Find or create a user associated with a profile
+         * @param {Object} profile - The profile to associate with a user
+         */
+        async findOrCreateUser(profile) {
+            try {
+                if (!profile.email) {
+                    return null;
+                }
+                // Check if user already exists
+                const existingUser = await strapi.query('plugin::users-permissions.user').findOne({
+                    where: { email: profile.email },
+                    populate: {
+                        role: true,
+                        createdBy: true,
+                        updatedBy: true,
+                        localizations: true,
+                        provider: true,
+                        resetPasswordToken: true,
+                        username: true,
+                        email: true,
+                        password: true,
+                        locale: true,
+                        publishedAt: true,
+                        createdAt: true,
+                        updatedAt: true
+                    }
+                });
+                if (existingUser) {
+                    return existingUser;
+                }
+                // Get the authenticated role
+                const authenticatedRole = await strapi
+                    .query('plugin::users-permissions.role')
+                    .findOne({ where: { type: 'authenticated' } });
+                if (!authenticatedRole) {
+                    console.error('Authenticated role not found');
+                    return null;
+                }
+                // Generate a random password
+                const randomPassword = this.generateRandomPassword();
+                // Create a new user with a random password
+                const newUser = await strapi.service('plugin::users-permissions.user').add({
+                    username: profile.email.split('@')[0] + Date.now(),
+                    email: profile.email,
+                    password: randomPassword,
+                    role: authenticatedRole.id,
+                    confirmed: true,
+                    provider: 'local'
+                });
+                return newUser;
+            }
+            catch (error) {
+                console.error('Error finding or creating user:', error);
+                return null;
+            }
+        },
+        /**
+         * Generate a random password
+         * @returns {string} A random password
+         */
+        generateRandomPassword() {
+            const length = 12;
+            const charset = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()';
+            let password = '';
+            for (let i = 0; i < length; i++) {
+                const randomIndex = Math.floor(Math.random() * charset.length);
+                password += charset[randomIndex];
+            }
+            return password;
+        },
+        /**
+         * Get or create a default system issuer profile
+         */
+        async getDefaultIssuerId() {
+            try {
+                // Try to find a system issuer
+                const existingIssuers = await strapi.entityService.findMany('api::profile.profile', {
+                    filters: { name: 'System Issuer' },
+                    status: 'published',
+                });
+                if (existingIssuers && existingIssuers.length > 0) {
+                    return existingIssuers[0].id;
+                }
+                // Create a default system issuer
+                const systemIssuer = await strapi.entityService.create('api::profile.profile', {
+                    data: {
+                        name: 'System Issuer',
+                        profileType: 'Issuer',
+                        publishedAt: new Date(),
+                    }
+                });
+                return systemIssuer.id;
+            }
+            catch (error) {
+                console.error('Error getting default issuer:', error);
+                return null;
+            }
+        },
+        /**
+         * Generate cryptographic proof for a credential, signed with the
+         * issuer's own keypair (generated on first use - see
+         * api::profile.issuer-keys). Throws rather than falling back to a fake
+         * proof: an unsigned "signed" credential is worse than a failed issuance.
+         * @param {string} issuerId - The ID of the issuer profile
+         * @param {Object} credentialPayload - The credential payload
+         */
+        async generateProof(issuerId, credentialPayload) {
+            const baseUrl = strapi.config.get('server.url', 'http://localhost:1337');
+            const payload = { ...credentialPayload };
+            delete payload.proof;
+            const issuerKeys = strapi.service('api::profile.issuer-keys');
+            const { privateKey } = await issuerKeys.getOrCreateKeyPair(issuerId);
+            const { SignJWT } = await Promise.resolve().then(() => __importStar(require('jose')));
+            const jws = await new SignJWT(payload)
+                .setProtectedHeader({ alg: 'EdDSA' })
+                .sign(privateKey);
+            return {
+                type: "Ed25519Signature2020",
+                created: new Date().toISOString(),
+                verificationMethod: `${baseUrl}/api/profiles/${issuerId}/keys`,
+                proofPurpose: "assertionMethod",
+                jws
+            };
+        },
+        /**
+         * Generate a UUID v4
+         * @returns {string} A UUID v4 string
+         */
+        generateUUID() {
+            return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+                var r = Math.random() * 16 | 0, v = c == 'x' ? r : (r & 0x3 | 0x8);
+                return v.toString(16);
+            });
+        },
+    });
+---
+${{ if(inputs.use_postgresql === 'true') }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+    topologyKeys:
+      - kubernetes.io/hostname
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  terminationPolicy: Delete
+  componentSpecs:
+    - name: postgresql
+      componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+  labels:
+    app: ${{ defaults.app_name }}-pg-init
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-init
+spec:
+  activeDeadlineSeconds: 900
+  backoffLimit: 8
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pg-init
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 240); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1
+              if ! psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='certo'" | grep -qx 1; then
+                createdb -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" certo
+              fi
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+${{ else() }}
+# SQLite keeps the database at /app/.tmp/data.db on the persistent application volume.
+${{ endif() }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-backend
+  annotations:
+    originImageName: ghcr.io/schroedinger-hat/certo-backend:v1.0.0@sha256:b20250892ed88faaddcbcebda9fd7543bf2562765a46147e92790b098e8db74d
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/Schroedinger-Hat/certo/blob/v1.0.0/docker-compose.yml
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-backend
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-backend
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-backend
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: ${{ defaults.app_name }}-backend-cm
+          configMap:
+            name: ${{ defaults.app_name }}-backend
+      ${{ if(inputs.use_postgresql === 'true') }}
+      initContainers:
+        - name: wait-for-postgres
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              for i in $(seq 1 180); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d certo >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "PostgreSQL database certo did not become ready" >&2
+              exit 1
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+      ${{ else() }}
+      # SQLite mode skips the PostgreSQL dependency gate.
+      ${{ endif() }}
+      containers:
+        - name: ${{ defaults.app_name }}-backend
+          image: ghcr.io/schroedinger-hat/certo-backend:v1.0.0@sha256:b20250892ed88faaddcbcebda9fd7543bf2562765a46147e92790b098e8db74d
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: '1337'
+            - name: PUBLIC_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: FRONTEND_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: CORS_ALLOWED_ORIGINS
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: JWT_SECRET
+              value: ${{ defaults.jwt_secret }}
+            - name: ADMIN_JWT_SECRET
+              value: ${{ defaults.admin_jwt_secret }}
+            - name: APP_KEYS
+              value: ${{ defaults.app_keys }}
+            - name: API_TOKEN_SALT
+              value: ${{ defaults.api_token_salt }}
+            - name: TRANSFER_TOKEN_SALT
+              value: ${{ defaults.transfer_token_salt }}
+            - name: ENCRYPTION_KEY
+              value: ${{ defaults.encryption_key }}
+            ${{ if(inputs.use_postgresql === 'true') }}
+            - name: DATABASE_CLIENT
+              value: postgres
+            - name: DATABASE_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: DATABASE_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: DATABASE_NAME
+              value: certo
+            - name: DATABASE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            ${{ else() }}
+            - name: DATABASE_CLIENT
+              value: sqlite
+            - name: DATABASE_FILENAME
+              value: .tmp/data.db
+            ${{ endif() }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+                  optional: true
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+                  optional: true
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+                  optional: true
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+                  optional: true
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: UPLOAD_PROVIDER
+              value: s3
+            - name: S3_REGION
+              value: us-east-1
+            - name: S3_ENDPOINT
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: S3_FORCE_PATH_STYLE
+              value: 'true'
+            - name: S3_ACL
+              value: public-read
+            ${{ else() }}
+            - name: UPLOAD_PROVIDER
+              value: local
+            ${{ endif() }}
+          ports:
+            - name: http
+              containerPort: 1337
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 300m
+              memory: 25Mi
+            limits:
+              cpu: 3
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-appvn-tmp
+              mountPath: /app/.tmp
+            - name: ${{ defaults.app_name }}-backend-cm
+              mountPath: /app/database/migrations/2026-08-06_add_profile_owner.js
+              subPath: vn-appvn-databasevn-migrationsvn-2026vn-08vn-06vn-addvn-profilevn-ownervn-js
+              readOnly: true
+            - name: ${{ defaults.app_name }}-backend-cm
+              mountPath: /app/dist/src/bootstrap/permissions-setup.js
+              subPath: vn-appvn-distvn-srcvn-bootstrapvn-permissionsvn-setupvn-js
+              readOnly: true
+            - name: ${{ defaults.app_name }}-backend-cm
+              mountPath: /app/dist/src/api/revocation-list/services/revocation-list.js
+              subPath: vn-appvn-distvn-srcvn-apivn-revocationvn-listvn-servicesvn-revocationvn-listvn-js
+              readOnly: true
+            - name: ${{ defaults.app_name }}-backend-cm
+              mountPath: /app/dist/src/api/credential/services/credential.js
+              subPath: vn-appvn-distvn-srcvn-apivn-credentialvn-servicesvn-credentialvn-js
+              readOnly: true
+            - name: ${{ defaults.app_name }}-backend-cm
+              mountPath: /app/dist/src/index.js
+              subPath: vn-appvn-distvn-srcvn-indexvn-js
+              readOnly: true
+            ${{ if(inputs.enable_s3_storage === 'false') }}
+            - name: vn-appvn-publicvn-uploads
+              mountPath: /app/public/uploads
+            ${{ endif() }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-appvn-tmp
+        annotations:
+          path: /app/.tmp
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}-backend
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+    ${{ if(inputs.enable_s3_storage === 'false') }}
+    - metadata:
+        name: vn-appvn-publicvn-uploads
+        annotations:
+          path: /app/public/uploads
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}-backend
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+    ${{ endif() }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-backend
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 1337
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-backend
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/schroedinger-hat/certo-frontend:v1.0.0@sha256:30101196550e8a8e36a016eb800c37f6703d4a8cb1ce935e39a1d1d195b164cc
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/Schroedinger-Hat/certo/blob/v1.0.0/docker-compose.yml
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/schroedinger-hat/certo-frontend:v1.0.0@sha256:30101196550e8a8e36a016eb800c37f6703d4a8cb1ce935e39a1d1d195b164cc
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: '3000'
+            - name: NITRO_HOST
+              value: 0.0.0.0
+            - name: NITRO_PORT
+              value: '3000'
+            - name: NUXT_PUBLIC_API_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: NUXT_PUBLIC_WEBSITE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /api
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 1337
+          - pathType: Prefix
+            path: /admin
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 1337
+          - pathType: Prefix
+            path: /uploads
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 1337
+          - pathType: Prefix
+            path: /content-manager
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 1337
+          - pathType: Prefix
+            path: /content-type-builder
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 1337
+          - pathType: Prefix
+            path: /upload
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 1337
+          - pathType: Prefix
+            path: /users-permissions
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 1337
+          - pathType: Prefix
+            path: /i18n
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 1337
+          - pathType: Prefix
+            path: /email
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 1337
+          - pathType: Prefix
+            path: /documentation
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 1337
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/certo/logo.png
+  name: Certo
+  type: link
