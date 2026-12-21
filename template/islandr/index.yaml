@@ -1,0 +1,261 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: islandr
+spec:
+  title: Islandr
+  url: https://islandr-gateway.net
+  gitRepo: https://github.com/chriscohnen/islandr
+  author: Christian Cohnen
+  description: Self-hosted WireGuard access management for peers, users, roles, resource ACLs, firewall policy, audit trails, and device self-service.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/islandr/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/islandr/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/islandr/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+    - dev-ops
+  defaults:
+    app_name:
+      type: string
+      value: islandr-${{ random(8) }}
+    app_host:
+      type: string
+      value: islandr-${{ random(8) }}
+    encryption_key:
+      type: string
+      value: ${{ base64(random(32)) }}
+  inputs:
+    admin_username:
+      description: Recovery administrator username for local sign-in. Required; no generated default.
+      type: string
+      required: true
+    admin_password:
+      description: Recovery administrator password for local sign-in. Required; no generated default. Store it securely because it is injected into the workload on every start.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 自托管 WireGuard 访问管理平台，支持设备、用户、角色、资源 ACL、防火墙策略、审计日志与用户自助门户。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/islandr/README_zh.md
+      inputs:
+        admin_username:
+          description: 本地登录的恢复管理员用户名。必填，不提供默认值。
+        admin_password:
+          description: 本地登录的恢复管理员密码。必填，不提供默认值；每次启动都会注入工作负载，请妥善保管。
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/chriscohnen/islandr:1.7.0@sha256:2edd8f390bd4e442a05262f8cfe8b132418346c8be016d5f859dcedd8f5093d6
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/chriscohnen/islandr/blob/v1.7.0/Dockerfile
+    docker-to-sealos.resource-override-source: 'Live Sealos validation on 2026-12-21: 500m CPU throttled 20/21 CFS periods during cold start, and 1 CPU averaged 0.727 cores (72.7% of limit) in the first startup sample. Final 2 CPU / 256Mi with 200m / 25Mi requests completed cold start within 2.93 seconds, averaged 1.0005 cores (50.0%) in the first startup sample, peaked at 0.1223 cores (6.1%), used 198.17Mi memory, recorded 0/340 throttled CFS periods, and passed login, core API, static asset, site create/read/delete, restart persistence, and 110 seconds of stability with zero OOM kills, restarts, or readiness flaps.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: prepare-data-layout
+          image: ghcr.io/chriscohnen/islandr:1.7.0@sha256:2edd8f390bd4e442a05262f8cfe8b132418346c8be016d5f859dcedd8f5093d6
+          imagePullPolicy: IfNotPresent
+          command:
+            - mkdir
+            - -p
+            - /var/lib/islandr/tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-varvn-libvn-islandr
+              mountPath: /var/lib/islandr
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/chriscohnen/islandr:1.7.0@sha256:2edd8f390bd4e442a05262f8cfe8b132418346c8be016d5f859dcedd8f5093d6
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ISLANDR_ADMIN_USER
+              value: ${{ inputs.admin_username }}
+            - name: ISLANDR_ADMIN_PASSWORD
+              value: ${{ inputs.admin_password }}
+            - name: ISLANDR_ENCRYPTION_KEY
+              value: ${{ defaults.encryption_key }}
+            - name: ISLANDR_WG_MODE
+              value: socket
+            - name: ISLANDR_NFT_MODE
+              value: socket
+            - name: QUARKUS_HTTP_HOST
+              value: 0.0.0.0
+            - name: QUARKUS_HTTP_PORT
+              value: '8080'
+            - name: TZ
+              value: Asia/Shanghai
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /api/v1/auth/providers
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/v1/auth/providers
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/v1/auth/providers
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 200m
+              memory: 25Mi
+            limits:
+              cpu: 2
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-varvn-libvn-islandr
+              mountPath: /var/lib/islandr
+            - name: vn-varvn-libvn-islandr
+              mountPath: /tmp
+              subPath: tmp
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-varvn-libvn-islandr
+        annotations:
+          path: /var/lib/islandr
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/islandr/logo.png
+  name: Islandr
+  type: link
