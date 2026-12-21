@@ -1,0 +1,223 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: bowerbird
+spec:
+  title: Bowerbird
+  url: https://github.com/jolovicdev/bowerbird
+  gitRepo: https://github.com/jolovicdev/bowerbird
+  author: Dušan Jolović
+  description: Self-hosted research notebook with local-first notebooks, cited answers, PDF and media ingestion, OCR, speech, and support for your chosen LLM.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/bowerbird/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/bowerbird/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/bowerbird/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - ai
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: bowerbird-${{ random(8) }}
+    app_host:
+      type: string
+      value: bowerbird-${{ random(8) }}
+  inputs:
+    bowerbird_token:
+      description: Browser sign-in password and API bearer token. Use at least 16 characters because the server listens on a non-loopback address.
+      type: password
+      required: true
+  i18n:
+    zh:
+      description: 自托管研究笔记本，支持本地优先笔记本、带引用校验的回答、PDF 与音视频导入、OCR、语音以及任意自选 LLM。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/bowerbird/README_zh.md
+      inputs:
+        bowerbird_token:
+          description: 浏览器登录密码与 API Bearer 令牌。服务监听非回环地址，请使用至少 16 个字符。
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/jolovicdev/bowerbird:0.2.1@sha256:0a3e322916ef2fc8ef2db804797d872996ea2faf52bc5c97f41af7bb567b9129
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/jolovicdev/bowerbird/blob/v0.2.1/Dockerfile
+    docker-to-sealos.resource-override-source: 'Live Sealos validation on 2026-12-21: 512Mi was OOMKilled while loading EmbeddingGemma (peak 511.51Mi, exit 137, restart count 2). 1024Mi completed cold start and semantic indexing of a 10-chunk notebook with zero OOM or restarts. CPU 500m reached 0.5065 cores (101.3%) with 57/265 throttled CFS periods (21.51%), and 1 CPU reached 1.0174 cores (101.7%). Final 2 CPU / 1024Mi with 200m / 102Mi requests peaked at 1.1783 cores (58.92%), 943.71Mi memory, and 0/240 throttled CFS periods across 100 seconds after Ready, with login, search, note creation, and ZIP export all returning HTTP 200.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/jolovicdev/bowerbird:0.2.1@sha256:0a3e322916ef2fc8ef2db804797d872996ea2faf52bc5c97f41af7bb567b9129
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          env:
+            - name: BOWERBIRD_TOKEN
+              value: ${{ inputs.bowerbird_token }}
+            - name: BOWERBIRD_HOME
+              value: /data/notebooks
+            - name: BOWERBIRD_CONFIG
+              value: /data/settings.toml
+            - name: XDG_DATA_HOME
+              value: /data
+            - name: HOME
+              value: /data
+            - name: TMPDIR
+              value: /data
+          ports:
+            - name: http
+              containerPort: 7477
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 200m
+              memory: 102Mi
+            limits:
+              cpu: 2
+              memory: 1024Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffering: 'off'
+    nginx.ingress.kubernetes.io/proxy-request-buffering: 'off'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/bowerbird/logo.png
+  name: Bowerbird
+  type: link
