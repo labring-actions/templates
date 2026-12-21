@@ -1,0 +1,404 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: wamr
+spec:
+  title: WAMR
+  url: https://github.com/techieanant/wamr
+  gitRepo: https://github.com/techieanant/wamr
+  author: techieanant
+  description: Self-hosted WhatsApp bot for natural-language movie and TV requests, with a web dashboard, encrypted service credentials, request approval workflows, contacts, broadcasts, and Radarr, Sonarr, or Overseerr integration.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/wamr/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/wamr/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/wamr/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: wamr-${{ random(8) }}
+    app_host:
+      type: string
+      value: wamr-${{ random(8) }}
+  i18n:
+    zh:
+      description: 自托管的 WhatsApp 影视请求机器人，提供网页控制台、加密服务凭据、请求审批流程、联系人、群发通知，以及 Radarr、Sonarr 与 Overseerr 集成。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/wamr/README_zh.md
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+  annotations:
+    docker-to-sealos.runtime-secret-contract: persisted
+data:
+  vn-optvn-wamrvn-initvn-secretsvn-sh: |
+    #!/bin/sh
+    set -eu
+    umask 077
+    mkdir -p /data/data /data/baileys /data/tmp /data/.secrets
+    chmod 0700 /data/.secrets
+
+    jwt_file=/data/.secrets/jwt_secret
+    key_file=/data/.secrets/encryption_key
+
+    generate_secret() {
+      target=$1
+      tmp=$(mktemp "${target}.tmp.XXXXXX")
+      trap 'rm -f "$tmp"' EXIT HUP INT TERM
+      od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]' > "$tmp"
+      test "$(wc -c < "$tmp" | tr -d '[:space:]')" -eq 64
+      LC_ALL=C grep -Eq '^[0-9a-f]{64}$' "$tmp"
+      chmod 0600 "$tmp"
+      mv "$tmp" "$target"
+      trap - EXIT HUP INT TERM
+    }
+
+    if [ ! -s "$key_file" ]; then
+      if [ -e /data/data/wamr.db ]; then
+        echo 'Restore the original WAMR encryption key before starting the existing database.' >&2
+        exit 1
+      fi
+      generate_secret "$key_file"
+    fi
+    if [ ! -s "$jwt_file" ]; then
+      generate_secret "$jwt_file"
+    fi
+
+    test -s "$jwt_file"
+    test -s "$key_file"
+    test "$(wc -c < "$jwt_file" | tr -d '[:space:]')" -eq 64
+    test "$(wc -c < "$key_file" | tr -d '[:space:]')" -eq 64
+    LC_ALL=C grep -Eq '^[0-9a-f]{64}$' "$jwt_file"
+    LC_ALL=C grep -Eq '^[0-9a-f]{64}$' "$key_file"
+    chmod 0600 "$jwt_file" "$key_file"
+  vn-optvn-wamrvn-startvn-sh: |
+    #!/bin/sh
+    set -eu
+    jwt_file=/opt/wamr-secrets/jwt_secret
+    key_file=/opt/wamr-secrets/encryption_key
+    test -s "$jwt_file"
+    test -s "$key_file"
+    JWT_SECRET=$(cat "$jwt_file")
+    ENCRYPTION_KEY=$(cat "$key_file")
+    test "$(wc -c < "$jwt_file" | tr -d '[:space:]')" -eq 64
+    test "$(wc -c < "$key_file" | tr -d '[:space:]')" -eq 64
+    LC_ALL=C grep -Eq '^[0-9a-f]{64}$' "$jwt_file"
+    LC_ALL=C grep -Eq '^[0-9a-f]{64}$' "$key_file"
+    export JWT_SECRET ENCRYPTION_KEY
+    exec /docker-entrypoint.sh
+  vn-optvn-wamrvn-migratevn-dbvn-sh: |
+    #!/bin/sh
+    set -u
+    test -s /opt/wamr-secrets/jwt_secret
+    test -s /opt/wamr-secrets/encryption_key
+    JWT_SECRET=$(cat /opt/wamr-secrets/jwt_secret)
+    ENCRYPTION_KEY=$(cat /opt/wamr-secrets/encryption_key)
+    export JWT_SECRET ENCRYPTION_KEY
+    attempt=1
+    while [ "$attempt" -le 3 ]; do
+      if node dist/database/migrate.js; then
+        exit 0
+      fi
+      echo 'Retrying WAMR database migration pass.' >&2
+      attempt=$((attempt + 1))
+      sleep 1
+    done
+    exit 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/techieanant/wamr:1.8.2@sha256:3fec89573a326c6acb4c358222473d307f1f67d27e6d22c4974894b1093f718c
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/techieanant/wamr/blob/v1.8.2/Dockerfile
+    docker-to-sealos.official-compose-source: https://github.com/techieanant/wamr/blob/v1.8.2/docker-compose.prod.yml
+    docker-to-sealos.resource-override-source: 'Live Sealos validation on 2026-12-22: 128Mi remained below 93Mi with zero OOM kills. One CPU / 128Mi recorded a 1.0454-core sampled peak and a 1.2619-core first startup average against the 1-CPU limit; 2 CPU / 128Mi averaged 1.5565 cores (77.8%) in the first startup sample. Final 3 CPU / 128Mi with 300m / 12Mi requests averaged 1.7982 cores (59.9%) in the first startup sample, peaked at 1.0135 cores (33.8%) in sampled steady intervals, used 92.23Mi memory, recorded 0/273 throttled CFS periods, and passed 64 API checks and 87.91 seconds of readiness with zero OOM kills, restarts, or readiness flaps. Both init containers completed cold start at 500m / 128Mi with 50m / 12Mi requests and zero restarts.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: init-wamr-secrets
+          image: ghcr.io/techieanant/wamr:1.8.2@sha256:3fec89573a326c6acb4c358222473d307f1f67d27e6d22c4974894b1093f718c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /opt/wamr/init-secrets.sh
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/wamr/init-secrets.sh
+              subPath: vn-optvn-wamrvn-initvn-secretsvn-sh
+              readOnly: true
+        - name: migrate-wamr-db
+          image: ghcr.io/techieanant/wamr:1.8.2@sha256:3fec89573a326c6acb4c358222473d307f1f67d27e6d22c4974894b1093f718c
+          imagePullPolicy: IfNotPresent
+          workingDir: /app
+          command:
+            - /bin/sh
+            - /opt/wamr/migrate-db.sh
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: DATABASE_PATH
+              value: /app/data/wamr.db
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /app/data
+              subPath: data
+            - name: vn-data
+              mountPath: /tmp
+              subPath: tmp
+            - name: vn-data
+              mountPath: /opt/wamr-secrets
+              subPath: .secrets
+              readOnly: true
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/wamr/migrate-db.sh
+              subPath: vn-optvn-wamrvn-migratevn-dbvn-sh
+              readOnly: true
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/techieanant/wamr:1.8.2@sha256:3fec89573a326c6acb4c358222473d307f1f67d27e6d22c4974894b1093f718c
+          imagePullPolicy: IfNotPresent
+          workingDir: /app
+          command:
+            - /bin/sh
+            - -c
+            - exec /bin/sh /opt/wamr/start.sh
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: '9000'
+            - name: DATABASE_PATH
+              value: /app/data/wamr.db
+            - name: WHATSAPP_SESSION_PATH
+              value: /app/.baileys_auth
+            - name: CORS_ORIGIN
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+            - name: npm_config_cache
+              value: /tmp/.npm
+            - name: LOG_LEVEL
+              value: info
+            - name: LOG_PRETTY
+              value: 'false'
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 9000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 300m
+              memory: 12Mi
+            limits:
+              cpu: 3
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /app/data
+              subPath: data
+            - name: vn-data
+              mountPath: /app/.baileys_auth
+              subPath: baileys
+            - name: vn-data
+              mountPath: /tmp
+              subPath: tmp
+            - name: vn-data
+              mountPath: /opt/wamr-secrets
+              subPath: .secrets
+              readOnly: true
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/wamr/start.sh
+              subPath: vn-optvn-wamrvn-startvn-sh
+              readOnly: true
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/wamr/logo.png
+  name: WAMR
+  type: link
