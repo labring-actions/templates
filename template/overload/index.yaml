@@ -1,0 +1,250 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: overload
+spec:
+  title: Overload
+  url: https://github.com/eng1n88r/overload
+  gitRepo: https://github.com/eng1n88r/overload
+  author: eng1n88r
+  description: Self-hosted workout builder, tracker, and training analytics app with a bundled exercise catalog, personal plans, progress metrics, API keys, and MCP support.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/overload/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/overload/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/overload/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: overload-${{ random(8) }}
+    app_host:
+      type: string
+      value: overload-${{ random(8) }}
+    session_secret:
+      type: string
+      value: ${{ base64(random(32)) }}
+  i18n:
+    zh:
+      description: 自托管健身训练规划与追踪应用，提供动作库、训练计划、训练记录、身体指标、营养记录、训练数据分析、API 密钥与 MCP 服务。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/overload/README_zh.md
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-optvn-overloadvn-entrypointvn-sh: |
+    #!/bin/sh
+    set -eu
+    export DATABASE_URL="file:/data/overload.db"
+    cd /app/apps/server
+    npx prisma migrate deploy
+    node dist/seed.js
+    exec node dist/index.js
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: docker.io/exbarboss/overload:0.7.0@sha256:8daf919fe962276c4f367fcb4343da96919b786f3cc841f360a09529c2e05b81
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/eng1n88r/overload/blob/v0.7.0/Dockerfile
+    docker-to-sealos.resource-override-source: 'Live Sealos validation on 2026-12-22: 500m CPU peaked at 0.539 cores with 12.38% CFS throttling; 1 CPU peaked at 0.949 cores (94.9%); 2 CPU reached 1.537 cores (76.9%) in the first startup average on a repeat run. Final 3 CPU / 128Mi with 300m / 12Mi requests peaked at 1.1387 cores (38.0%), recorded 0/230 throttled CFS periods, used 51.67Mi memory, and passed 49 API checks and 85 seconds of stability with zero OOM kills, restarts, or readiness flaps.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: docker.io/exbarboss/overload:0.7.0@sha256:8daf919fe962276c4f367fcb4343da96919b786f3cc841f360a09529c2e05b81
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - exec /bin/sh /opt/overload/entrypoint.sh
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          env:
+            - name: SESSION_SECRET
+              value: ${{ defaults.session_secret }}
+            - name: PORT
+              value: '3001'
+            - name: HOST
+              value: 0.0.0.0
+            - name: NODE_ENV
+              value: production
+            - name: HOME
+              value: /data
+            - name: npm_config_cache
+              value: /data/.npm
+            - name: XDG_CACHE_HOME
+              value: /data/.cache
+            - name: TMPDIR
+              value: /data
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 3001
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 300m
+              memory: 12Mi
+            limits:
+              cpu: 3
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/overload/entrypoint.sh
+              subPath: vn-optvn-overloadvn-entrypointvn-sh
+              readOnly: true
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/overload/logo.png
+  name: Overload
+  type: link
