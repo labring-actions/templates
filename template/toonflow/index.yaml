@@ -1,0 +1,830 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: toonflow
+  annotations:
+    docker-to-sealos.database-mode: optional-managed
+spec:
+  title: Toonflow
+  url: https://toonflow.net
+  gitRepo: https://github.com/HBAI-Ltd/Toonflow-app
+  author: HBAI-Ltd
+  description: Open-source AI short drama, motion comic, and video creation platform running in multi-tenant server mode with infinite canvas, 3D previs, SQLite or optional MySQL 8.0, and local or optional Sealos S3 storage.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/toonflow/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/toonflow/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/toonflow/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - ai
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: toonflow-${{ random(8) }}
+    app_host:
+      type: string
+      value: toonflow-${{ random(8) }}
+    multi_tenant_secret:
+      type: string
+      value: ${{ base64(random(32)) }}
+  inputs:
+    admin_user:
+      description: Initial administrator username (1-64 characters, no whitespace). Used to create the admin account on first boot and to reset that admin account password on restart while present.
+      type: string
+      required: true
+    admin_password:
+      description: Initial administrator password (8-128 characters). Used to create the admin account on first boot and to reset that admin account password on restart while present.
+      type: password
+      required: true
+    enable_mysql:
+      description: Deploy an independent KubeBlocks MySQL 8.0 database. Disable to use the embedded SQLite database at /app/data/multiTenant/multiTenant.sqlite on the persistent application volume.
+      type: boolean
+      default: 'false'
+      required: false
+    enable_s3_storage:
+      description: Store multi-tenant project files and plugins in a private Sealos ObjectStorageBucket via an S3-compatible storage driver. Disable to store files under /app/data/multiTenant/projects on the persistent application volume.
+      type: boolean
+      default: 'false'
+      required: false
+  i18n:
+    zh:
+      description: 开源 AI 短剧、漫剧与视频创作平台（多租户服务端模式），集成无限画布、3D 白模预演与账号隔离，可选 SQLite 或 MySQL 8.0 数据库，以及本地磁盘或 Sealos S3 对象存储。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/toonflow/README_zh.md
+      inputs:
+        admin_user:
+          description: 初始管理员账号（1-64 个字符，不含空白）。首次启动时创建管理员账号；环境变量保留期间，每次重启都会按此参数校验或重置该管理员密码。
+        admin_password:
+          description: 初始管理员密码（8-128 个字符）。首次启动时创建管理员账号；环境变量保留期间，每次重启都会将管理员密码重置为此值。
+        enable_mysql:
+          description: 部署独立的 KubeBlocks MySQL 8.0 数据库。关闭后使用持久化应用卷 `/app/data/multiTenant/multiTenant.sqlite` 里的内嵌 SQLite 数据库。
+        enable_s3_storage:
+          description: 通过 S3 兼容存储驱动将多租户项目文件与插件保存在私有 Sealos ObjectStorageBucket。关闭后保存在持久化应用卷的 `/app/data/multiTenant/projects`。
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+---
+${{ else() }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-storage-mode
+  labels:
+    app: ${{ defaults.app_name }}-storage-mode
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage-mode
+data:
+  storageMode: local
+---
+${{ endif() }}
+---
+${{ if(inputs.enable_mysql === 'true') }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-mysql
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-mysql
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-mysql
+  labels:
+    kb.io/database: ac-mysql-8.0.30-1
+    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
+    clusterdefinition.kubeblocks.io/name: apecloud-mysql
+    clusterversion.kubeblocks.io/name: ac-mysql-8.0.30-1
+spec:
+  affinity:
+    nodeLabels: {}
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+    topologyKeys:
+      - kubernetes.io/hostname
+  clusterDefinitionRef: apecloud-mysql
+  clusterVersionRef: ac-mysql-8.0.30-1
+  terminationPolicy: Delete
+  tolerations: []
+  componentSpecs:
+    - name: mysql
+      componentDefRef: mysql
+      monitor: true
+      noCreatePDB: false
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-mysql
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-mysql-init
+  labels:
+    app: ${{ defaults.app_name }}-mysql-init
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-mysql-init
+spec:
+  activeDeadlineSeconds: 900
+  backoffLimit: 8
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mysql-init
+          image: public.ecr.aws/docker/library/mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: MYSQL_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: host
+            - name: MYSQL_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: port
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: username
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export MYSQL_PWD="$MYSQL_PASSWORD"
+              for i in $(seq 1 120); do
+                if mysql -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" -e "SELECT 1" >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              mysql -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" -e "CREATE DATABASE IF NOT EXISTS \`toonflow\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+${{ else() }}
+# Local SQLite stores multi-tenant data at /app/data/multiTenant/multiTenant.sqlite on the persistent application volume.
+${{ endif() }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-appvn-datavn-storagedriversvn-sealoss3vn-storagevn-ts: |
+    import { createHash, createHmac } from "node:crypto";
+
+    type StorageObject = { key: string; size: number; modifiedAt: number };
+    type ObjectRequest = {
+      method: "GET" | "HEAD" | "PUT" | "DELETE";
+      key?: string;
+      query?: Record<string, string>;
+      headers?: Record<string, string>;
+      body?: Uint8Array;
+    };
+
+    const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
+    const hmac = (key: string | Buffer, text: string) => createHmac("sha256", key).update(text).digest();
+    const entities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+    function objectError(code: "ENOENT" | "EEXIST", key: string) {
+      return Object.assign(new Error(`${code}: ${code === "ENOENT" ? "no such object" : "object already exists"}, '${key}'`), { code });
+    }
+
+    function percentEncode(text: string, keepSlash = false) {
+      const encoded = encodeURIComponent(text).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+      return keepSlash ? encoded.replace(/%2F/g, "/") : encoded;
+    }
+
+    function decodeXml(text: string) {
+      return text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_, name: string) =>
+        name[0] !== "#"
+          ? entities[name.toLowerCase()]!
+          : String.fromCodePoint(name[1]!.toLowerCase() === "x" ? parseInt(name.slice(2), 16) : Number(name.slice(1))),
+      );
+    }
+
+    function xmlElements(xml: string, tag: string) {
+      return [...xml.matchAll(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "g"))].map(match => match[1]!);
+    }
+
+    async function s3Error(response: Response): Promise<never> {
+      const body = await response.text().catch(() => "");
+      const detail = ["Code", "Message"].map(tag => xmlElements(body, tag)[0]).filter(Boolean).map(value => decodeXml(value!.trim())).join(" ");
+      throw new Error(`S3 request failed: ${response.status}${detail ? ` ${detail}` : ""}`);
+    }
+
+    function requireString(value: unknown, field: string) {
+      if (typeof value !== "string" || !value.trim()) throw new Error(`Missing required field: ${field}`);
+      return value.trim();
+    }
+
+    export default {
+      name: "sealosS3",
+      displayName: "Sealos Object Storage (S3)",
+      version: "1.0.0",
+      description: "S3-compatible object storage driver with configurable endpoint and path-style addressing.",
+      configRules: [
+        { type: "input", field: "endpoint", title: "Endpoint", value: "", props: { placeholder: "https://objectstorageapi.example.com" } },
+        { type: "input", field: "bucket", title: "Bucket", value: "" },
+        { type: "input", field: "region", title: "Region", value: "us-east-1" },
+        { type: "input", field: "accessKeyId", title: "Access Key ID", value: "" },
+        { type: "input", field: "secretAccessKey", title: "Secret Access Key", value: "", props: { type: "password", showPassword: true } },
+        { type: "input", field: "prefix", title: "Prefix", value: "" },
+        { type: "switch", field: "pathStyle", title: "Path Style", value: true },
+      ],
+      validateConfig(config: Record<string, unknown>) {
+        const rawEndpoint = requireString(config.endpoint, "endpoint").replace(/\/+$/, "");
+        let parsed: URL;
+        try {
+          parsed = new URL(rawEndpoint);
+        } catch {
+          throw new Error("Invalid endpoint URL");
+        }
+        if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
+          throw new Error("Endpoint must be http(s) without credentials, query, or hash");
+        }
+        const bucket = requireString(config.bucket, "bucket");
+        const region = typeof config.region === "string" && config.region.trim() ? config.region.trim() : "us-east-1";
+        const accessKeyId = requireString(config.accessKeyId, "accessKeyId");
+        if (typeof config.secretAccessKey !== "string" || !config.secretAccessKey) {
+          throw new Error("Missing required field: secretAccessKey");
+        }
+        const prefix = typeof config.prefix === "string" ? config.prefix.trim().replace(/^\/+|\/+$/g, "") : "";
+        const pathStyle = config.pathStyle !== false;
+        return { endpoint: `${parsed.protocol}//${parsed.host}`, bucket, region, accessKeyId, secretAccessKey: config.secretAccessKey, ...(prefix ? { prefix } : {}), pathStyle };
+      },
+      createStorage(config: Record<string, unknown>) {
+        const endpoint = new URL(String(config.endpoint));
+        const bucket = String(config.bucket);
+        const region = String(config.region || "us-east-1");
+        const accessKeyId = String(config.accessKeyId);
+        const secretAccessKey = String(config.secretAccessKey);
+        const prefix = typeof config.prefix === "string" && config.prefix ? `${config.prefix.replace(/^\/+|\/+$/g, "")}/` : "";
+        const pathStyle = config.pathStyle !== false;
+        const host = pathStyle ? endpoint.host : `${bucket}.${endpoint.host}`;
+
+        function send({ method, key, query = {}, headers = {}, body }: ObjectRequest) {
+          const datetime = new Date().toISOString().replace(/[-:]|\.\d{3}/g, "");
+          const date = datetime.slice(0, 8);
+          const payloadHash = sha256(body ?? "");
+          const signed: Record<string, string> = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value.trim()]));
+          Object.assign(signed, { host, "x-amz-content-sha256": payloadHash, "x-amz-date": datetime });
+          const names = Object.keys(signed).sort();
+          const path = `/${pathStyle ? `${bucket}/` : ""}${percentEncode(key ?? "", true)}`;
+          const queryString = Object.entries(query)
+            .map(([name, value]) => [percentEncode(name), percentEncode(value)] as const)
+            .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+            .map(([name, value]) => `${name}=${value}`)
+            .join("&");
+          const canonicalRequest = [method, path, queryString, names.map(name => `${name}:${signed[name]}\n`).join(""), names.join(";"), payloadHash].join("\n");
+          const scope = `${date}/${region}/s3/aws4_request`;
+          const stringToSign = ["AWS4-HMAC-SHA256", datetime, scope, sha256(canonicalRequest)].join("\n");
+          const signingKey = hmac(hmac(hmac(hmac(`AWS4${secretAccessKey}`, date), region), "s3"), "aws4_request");
+          const authorization = `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${names.join(";")}, Signature=${createHmac("sha256", signingKey).update(stringToSign).digest("hex")}`;
+          const { host: _host, ...sent } = signed;
+          return fetch(`${endpoint.protocol}//${host}${path}${queryString ? `?${queryString}` : ""}`, {
+            method,
+            headers: { ...sent, authorization },
+            body: body as unknown as RequestInit["body"],
+          });
+        }
+
+        async function head(key: string): Promise<StorageObject | undefined> {
+          const response = await send({ method: "HEAD", key: prefix + key });
+          if (response.status === 404) return undefined;
+          if (!response.ok) return s3Error(response);
+          return { key, size: Number(response.headers.get("content-length") ?? 0), modifiedAt: Date.parse(response.headers.get("last-modified") ?? "") || 0 };
+        }
+
+        async function open(key: string, range?: { start: number; end?: number }) {
+          const response = await send({
+            method: "GET",
+            key: prefix + key,
+            headers: range ? { Range: `bytes=${range.start}-${range.end === undefined ? "" : range.end - 1}` } : undefined,
+          });
+          if (response.status === 404) {
+            await response.body?.cancel();
+            throw objectError("ENOENT", key);
+          }
+          if (!response.ok) return s3Error(response);
+          return response;
+        }
+
+        async function ranged(response: Response, range?: { start: number; end?: number }) {
+          return range && response.status !== 206 ? new Uint8Array(await response.arrayBuffer()).subarray(range.start, range.end) : undefined;
+        }
+
+        async function listPage(fullPrefix: string, delimited: boolean, maxKeys: number, next?: string) {
+          const response = await send({
+            method: "GET",
+            query: {
+              "list-type": "2",
+              "max-keys": String(maxKeys),
+              ...(fullPrefix ? { prefix: fullPrefix } : {}),
+              ...(delimited ? { delimiter: "/" } : {}),
+              ...(next ? { "continuation-token": next } : {}),
+            },
+          });
+          if (!response.ok) return s3Error(response);
+          const xml = await response.text();
+          const truncated = xmlElements(xml, "IsTruncated")[0]?.trim() === "true";
+          const token = xmlElements(xml, "NextContinuationToken")[0];
+          if (truncated && !token) throw new Error("S3 response truncated without NextContinuationToken");
+          return {
+            objects: xmlElements(xml, "Contents").map(block => ({
+              key: decodeXml(xmlElements(block, "Key")[0] ?? ""),
+              size: Number(xmlElements(block, "Size")[0] ?? 0),
+              modifiedAt: Date.parse(xmlElements(block, "LastModified")[0] ?? "") || 0,
+            })),
+            prefixes: xmlElements(xml, "CommonPrefixes").map(block => decodeXml(xmlElements(block, "Prefix")[0] ?? "")),
+            next: truncated ? decodeXml(token!) : undefined,
+          };
+        }
+
+        return {
+          async probe() {
+            await listPage(prefix, true, 1);
+            return true;
+          },
+          head,
+          async read(key: string, range?: { start: number; end?: number }) {
+            const response = await open(key, range);
+            return (await ranged(response, range)) ?? new Uint8Array(await response.arrayBuffer());
+          },
+          stream(key: string, range?: { start: number; end?: number }) {
+            let reader: { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(reason?: unknown): Promise<void> } | undefined;
+            const start = async () => {
+              const response = await open(key, range);
+              const slice = await ranged(response, range);
+              return (slice ? new Response(slice) : response).body!.getReader();
+            };
+            return new ReadableStream<Uint8Array>({
+              async pull(controller) {
+                reader ??= await start();
+                const { done, value } = await reader.read();
+                if (done || !value) controller.close();
+                else controller.enqueue(value);
+              },
+              async cancel(reason) {
+                await reader?.cancel(reason);
+              },
+            });
+          },
+          async write(key: string, content: Uint8Array, settings?: { exclusive?: boolean }) {
+            if (settings?.exclusive && (await head(key))) throw objectError("EEXIST", key);
+            const response = await send({
+              method: "PUT",
+              key: prefix + key,
+              body: content,
+              headers: { "Content-Type": "application/octet-stream", ...(settings?.exclusive ? { "If-None-Match": "*" } : {}) },
+            });
+            if (settings?.exclusive && (response.status === 409 || response.status === 412)) {
+              await response.body?.cancel();
+              throw objectError("EEXIST", key);
+            }
+            if (!response.ok) return s3Error(response);
+            await response.body?.cancel();
+          },
+          async list(listPrefix: string, delimited: boolean, limit?: number) {
+            const objects: StorageObject[] = [];
+            const prefixes: string[] = [];
+            const wanted = () => (limit === undefined ? 1000 : Math.min(1000, limit - objects.length - prefixes.length));
+            let next: string | undefined;
+            do {
+              const page = await listPage(prefix + listPrefix, delimited, Math.max(1, wanted()), next);
+              for (const item of page.objects) objects.push({ ...item, key: item.key.slice(prefix.length) });
+              for (const item of page.prefixes) prefixes.push(item.slice(prefix.length));
+              next = wanted() > 0 ? page.next : undefined;
+            } while (next);
+            return { objects, prefixes };
+          },
+          async remove(key: string) {
+            const response = await send({ method: "DELETE", key: prefix + key });
+            if (!response.ok && response.status !== 404) return s3Error(response);
+            await response.body?.cancel();
+          },
+        };
+      },
+      migrationRoot(config: Record<string, unknown>) {
+        return `${String(config.bucket)}/${String(config.prefix ?? "")}`;
+      },
+      describe(config: Record<string, unknown>) {
+        return `${String(config.bucket)} · ${String(config.endpoint)}`;
+      },
+    };
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/yangchuansheng/toonflow:v2.1.0@sha256:3d1087cff0dd48235054249ce568b5e981c982e04c8c434ec0056a1e14a78b41
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/HBAI-Ltd/Toonflow-app/blob/v2.1.0/Dockerfile
+    docker-to-sealos.resource-override-source: 'Live Sealos tuning on 2026-12-22 (unauthenticated endpoints, startup, and 60s stability): 1 CPU / 1024Mi throttled during cold start at 25/213 periods (11.74%) on SQLite/local and 25/232 periods (10.78%) on Sealos S3, exceeding the 10% CFS throttling limit, with unconstrained memory around 248-249Mi. 2 CPU / 512Mi passed on SQLite/local with 2/80 cold-start throttling (2.50%), 2/318 overall (0.63%), 0/238 steady-state (0.00%), 210.93Mi peak memory, 0.0165-core steady-state peak CPU, zero OOM kills, and zero restarts. On Sealos S3, 2 CPU / 256Mi also passed public low-load checks at 9/481 throttling (1.87%), 214.28Mi peak memory, max=0, and oom_kill=0; 512Mi is retained for headroom above the 249.21Mi unconstrained baseline.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      ${{ if(inputs.enable_mysql === 'true') }}
+      initContainers:
+        - name: wait-for-mysql
+          image: public.ecr.aws/docker/library/mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsGroup: 999
+            runAsNonRoot: true
+            runAsUser: 999
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: MYSQL_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: host
+            - name: MYSQL_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: port
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: username
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export MYSQL_PWD="$MYSQL_PASSWORD"
+              for i in $(seq 1 120); do
+                if mysql -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" -D toonflow -e "SELECT 1" >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "MySQL database toonflow did not become ready" >&2
+              exit 1
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+      ${{ else() }}
+      # SQLite runs directly on /app/data/multiTenant/multiTenant.sqlite.
+      ${{ endif() }}
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/yangchuansheng/toonflow:v2.1.0@sha256:3d1087cff0dd48235054249ce568b5e981c982e04c8c434ec0056a1e14a78b41
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: HOME
+              value: /tmp
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+            - name: XDG_CONFIG_HOME
+              value: /tmp/.config
+            - name: NODE_ENV
+              value: production
+            - name: TOONFLOW_DATA_DIR
+              value: /app/data
+            - name: TOONFLOW_MODE
+              value: multiTenant
+            - name: TOONFLOW_SERVER_PORT
+              value: '10888'
+            - name: TOONFLOW_MULTI_TENANT_SECRET
+              value: ${{ defaults.multi_tenant_secret }}
+            - name: TOONFLOW_ADMIN_USER
+              value: ${{ inputs.admin_user }}
+            - name: TOONFLOW_ADMIN_PASSWORD
+              value: ${{ inputs.admin_password }}
+            ${{ if(inputs.enable_mysql === 'true') }}
+            - name: TOONFLOW_DATABASE
+              value: mysql
+            - name: TOONFLOW_DATABASE_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: host
+            - name: TOONFLOW_DATABASE_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: port
+            - name: TOONFLOW_DATABASE_DATABASE
+              value: toonflow
+            - name: TOONFLOW_DATABASE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: username
+            - name: TOONFLOW_DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-mysql-conn-credential
+                  key: password
+            - name: TOONFLOW_DATABASE_TLS
+              value: 'false'
+            ${{ else() }}
+            # Embedded SQLite uses /app/data/multiTenant/multiTenant.sqlite when MySQL is disabled.
+            ${{ endif() }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+                  optional: true
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+                  optional: true
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+                  optional: true
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+                  optional: true
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: TOONFLOW_STORAGE
+              value: sealosS3
+            - name: TOONFLOW_STORAGE_ENDPOINT
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: TOONFLOW_STORAGE_BUCKET
+              value: $(S3_BUCKET)
+            - name: TOONFLOW_STORAGE_REGION
+              value: us-east-1
+            - name: TOONFLOW_STORAGE_ACCESS_KEY_ID
+              value: $(S3_ACCESS_KEY_ID)
+            - name: TOONFLOW_STORAGE_SECRET_ACCESS_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            - name: TOONFLOW_STORAGE_PATH_STYLE
+              value: 'true'
+            ${{ else() }}
+            # Local storage keeps multi-tenant project files under /app/data/multiTenant/projects.
+            - name: TOONFLOW_STORAGE
+              value: local
+            ${{ endif() }}
+          ports:
+            - name: http
+              containerPort: 10888
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /api/multiTenant/ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/multiTenant/ready
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /api/multiTenant/ready
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 200m
+              memory: 51Mi
+            limits:
+              cpu: '2'
+              memory: 512Mi
+          volumeMounts:
+            - name: vn-appvn-data
+              mountPath: /app/data
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /app/data/storageDrivers/sealosS3.storage.ts
+              subPath: vn-appvn-datavn-storagedriversvn-sealoss3vn-storagevn-ts
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-appvn-data
+        annotations:
+          path: /app/data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/toonflow/logo.png
+  name: Toonflow
+  type: link
