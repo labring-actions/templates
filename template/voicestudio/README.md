@@ -1,6 +1,6 @@
 # Deploy and Host VoiceStudio on Sealos
 
-VoiceStudio is a self-hosted, local-first AI voice studio for voice cloning, voice design, transcription, dictation, video dubbing, and audiobook narration. This Sealos template runs the pinned CPU `0.6.1` image as one StatefulSet with persistent application data, preloaded AudioSeal watermark assets, a public HTTPS endpoint, and a required administrator API key.
+VoiceStudio is a self-hosted, local-first AI voice studio for voice cloning, voice design, transcription, dictation, video dubbing, and audiobook narration. This Sealos template runs the pinned CPU `0.6.2` image as one StatefulSet with persistent application data, preloaded AudioSeal watermark assets, a public HTTPS endpoint, and a required administrator API key.
 
 ![VoiceStudio official website](https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/voicestudio/website-screenshot.webp)
 
@@ -35,12 +35,12 @@ Live Sealos validation confirmed that the Pod became Ready and served `/health` 
 ### Deployment Dependencies
 
 - [VoiceStudio official website](https://voicestudio.sh) - Product overview, editions, and project links.
-- [VoiceStudio documentation](https://github.com/debpalash/VoiceStudio/tree/v0.6.1/docs) - Feature guides, engine details, API reference, licensing, and troubleshooting.
+- [VoiceStudio documentation](https://github.com/debpalash/VoiceStudio/tree/v0.6.2/docs) - Feature guides, engine details, API reference, licensing, and troubleshooting.
 - [VoiceStudio GitHub repository](https://github.com/debpalash/VoiceStudio) - Source code, issues, release history, and project documentation.
-- [VoiceStudio Docker installation guide](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/docs/install/docker.md) - CPU, CUDA, and ROCm container instructions, environment variables, and server-mode authentication notes.
-- [Official Docker Compose file](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/deploy/docker-compose.yml) - Upstream runtime contract for port `3900`, `OMNIVOICE_DATA_DIR`, `HF_HOME`, the API key, and health checks.
-- [API authentication guide](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/docs/api-auth.md) - Administrator API key, cookie session exchange, Bearer usage, rate limits, and remote access boundaries.
-- [VoiceStudio v0.6.1 release](https://github.com/debpalash/VoiceStudio/releases/tag/v0.6.1) - Release assets and version history corresponding to the pinned image.
+- [VoiceStudio Docker installation guide](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/docs/install/docker.md) - CPU, CUDA, and ROCm container instructions, environment variables, and server-mode authentication notes.
+- [Official Docker Compose file](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/deploy/docker-compose.yml) - Upstream runtime contract for port `3900`, `OMNIVOICE_DATA_DIR`, `HF_HOME`, the API key, and health checks.
+- [API authentication guide](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/docs/api-auth.md) - Administrator API key, cookie session exchange, Bearer usage, rate limits, and remote access boundaries.
+- [VoiceStudio v0.6.2 release](https://github.com/debpalash/VoiceStudio/releases/tag/v0.6.2) - Release assets and version history corresponding to the pinned image.
 - [OmniVoice model card](https://huggingface.co/k2-fsa/OmniVoice) - Model architecture, capabilities, license statements, and upstream terms.
 - [VoiceStudio GitHub issues](https://github.com/debpalash/VoiceStudio/issues) - Upstream bug reports and support requests.
 
@@ -51,7 +51,7 @@ Live Sealos validation confirmed that the Pod became Ready and served `/health` 
 - **Template CR (`Template/voicestudio`)**: Defines the VoiceStudio title, official website, GitHub repository, English and Chinese descriptions, icon, screenshot, README links, `ai` and `tool` categories, generated `app_name` and `app_host` defaults, and the required `omni_api_key` string input.
 - **StatefulSet (`${{ defaults.app_name }}`)**: Runs one fixed replica with `revisionHistoryLimit: 1`, `serviceName` matching the generated name, and Launchpad minimum and maximum replica annotations fixed at `1`. The Pod sets `automountServiceAccountToken: false`, `terminationGracePeriodSeconds: 30`, and `seccompProfile: RuntimeDefault`.
 - **Init container (`cache-audioseal`)**: Runs the pinned Alpine `3.23.3` image before the main container, mounts the same `/data` claim, and executes the ConfigMap-provided shell script. It downloads `generator_base.pth` and `detector_base.pth` from `hf-mirror.com`, verifies their SHA-256 digests, retries transient failures, reuses valid cached files, and writes both checkpoints to `/data/cache/audioseal`. It drops all Linux capabilities and disallows privilege escalation.
-- **VoiceStudio main container (`${{ defaults.app_name }}`)**: Runs `docker.io/palashdeb/omnivoice-studio:0.6.1@sha256:84ceb32078bc2f6bb74940c8452ad5affcad60ad14985464f3d99bb893046a99`, serves the SPA, API, and WebSocket routes on named port `http` at `3900/tcp`, and mounts the `vn-data` claim at `/data`. It runs with the image's default runtime user, drops all Linux capabilities, and disallows privilege escalation.
+- **VoiceStudio main container (`${{ defaults.app_name }}`)**: Runs `docker.io/palashdeb/omnivoice-studio:0.6.2@sha256:004e24632d7ecf18654f4dae8d773ee070a52868dc799cb856dc53744da395d5`, serves the SPA, API, and WebSocket routes on named port `http` at `3900/tcp`, and mounts the `vn-data` claim at `/data`. It runs with the image's default runtime user, drops all Linux capabilities, and disallows privilege escalation.
 - **ConfigMap (`${{ defaults.app_name }}`)**: Stores the `cache-audioseal` preload script under key `vn-optvn-sealosvn-audiosealvn-initvn-sh`, mounted read-only at `/opt/sealos/audioseal-init.sh` in the init container through `subPath`.
 - **Persistent volume claim (`vn-data`)**: A `volumeClaimTemplates` entry requests `1Gi` with `ReadWriteOnce` access on `openebs-backup`, carries the Sealos `path: /data` and `value: '1'` annotations, and mounts at `/data` for both containers. It holds the SQLite database, voice profiles, generated WAV files, settings, logs, and AudioSeal cache.
 - **Temporary model cache (`/models/huggingface`)**: Lives in the container writable layer rather than a PVC. It stores the Hugging Face cache for OmniVoice and optional models; replacing the Pod discards it, so model weights must be installed again after pod recreation.
@@ -62,12 +62,12 @@ Live Sealos validation confirmed that the Pod became Ready and served `/health` 
 
 **Configuration:**
 
-- **Image and port**: The main container is pinned to `docker.io/palashdeb/omnivoice-studio:0.6.1@sha256:84ceb32078bc2f6bb74940c8452ad5affcad60ad14985464f3d99bb893046a99` with `imagePullPolicy: IfNotPresent`. The init container is pinned to `public.ecr.aws/docker/library/alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659`. VoiceStudio listens on `3900/tcp`; the Service maps `80` to that named port.
+- **Image and port**: The main container is pinned to `docker.io/palashdeb/omnivoice-studio:0.6.2@sha256:004e24632d7ecf18654f4dae8d773ee070a52868dc799cb856dc53744da395d5` with `imagePullPolicy: IfNotPresent`. The init container is pinned to `public.ecr.aws/docker/library/alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659`. VoiceStudio listens on `3900/tcp`; the Service maps `80` to that named port.
 - **Required API key**: `omni_api_key` is required and injected as `OMNIVOICE_API_KEY`. It must be non-whitespace and should be a high-entropy secret. The browser exchanges it once at `POST /api/auth/session` for an opaque `ov_session` cookie, while API clients send `Authorization: Bearer <omni_api_key>`.
 - **Server mode and hosts**: `OMNIVOICE_SERVER_MODE=1` enables headless server authentication behavior, `OMNIVOICE_ALLOWED_HOSTS=.${{ SEALOS_CLOUD_DOMAIN }}` allows the generated Ingress hostname, and `OMNIVOICE_ANALYTICS_DISABLED=1` disables optional product analytics. `TZ=Asia/Shanghai` sets the container timezone.
 - **Data and model paths**: `OMNIVOICE_DATA_DIR=/data`, `AUDIOSEAL_CACHE_DIR=/data/cache`, `HF_HOME=/models/huggingface`, `HF_ENDPOINT=https://hf-mirror.com`, `PYTHONPATH=/app/backend`, and `PYTHONUNBUFFERED=1`. The persistent claim is only `1Gi`; the default OmniVoice cache is kept outside `/data` under `/models/huggingface`.
 - **AudioSeal preload**: The init container fetches `generator_base.pth` with SHA-256 `7a845b5fbe9364a63a3909d8ab3fe064d13a76ae4c2e983573e08c69b7b51748` and `detector_base.pth` with SHA-256 `8a78e8a83584113523e161fc599fcab10fd0e94c04d2eb9d2fa1e9ec91ab69d9`. It retries up to six times with linear backoff and fails the Pod if it cannot place verified checkpoints in `/data/cache/audioseal`.
-- **Public routes and ports**: `/` serves the login screen and studio SPA. `/health` returns JSON with version `0.6.1`; `/setup/status`, `/setup/preflight`, `/models/install`, `/models/licenses/*`, `/projects`, `/profiles`, `/generate`, `/audio/<id>.wav`, `/watermark/detect`, `/watermark/status`, and the OpenAI-compatible routes require the configured credential except for public shell assets. Unauthenticated protected requests return HTTP `401` with `{"detail":"API key required"}`; authenticated unknown routes return HTTP `404`.
+- **Public routes and ports**: `/` serves the login screen and studio SPA. `/health` returns JSON with version `0.6.2`; `/setup/status`, `/setup/preflight`, `/models/install`, `/models/licenses/*`, `/projects`, `/profiles`, `/generate`, `/audio/<id>.wav`, `/watermark/detect`, `/watermark/status`, and the OpenAI-compatible routes require the configured credential except for public shell assets. Unauthenticated protected requests return HTTP `401` with `{"detail":"API key required"}`; authenticated unknown routes return HTTP `404`.
 - **Health probes**: Startup and liveness call `GET /health` on port `http`; readiness also calls `GET /health`. Startup runs every 5 seconds with a 5-second timeout and failure threshold `120` (10 minutes), readiness every 10 seconds with threshold `3`, and liveness every 30 seconds with threshold `3`.
 - **Security context**: The Pod disables ServiceAccount token automounting, applies `RuntimeDefault` seccomp, disables privilege escalation, and drops all Linux capabilities in both containers. The Pod uses the image runtime users and relies on the mounted `/data` directory for persistent writes.
 - **First-boot behavior**: The init container downloads or reuses the AudioSeal checkpoints, the backend starts and exposes the login page and setup APIs, and the first user login opens the setup wizard. The wizard checks system resources, selects model packs, records privacy preferences, and enters the studio. The `k2-fsa/OmniVoice` model must be reviewed, license-accepted, and installed before speech generation.
@@ -237,7 +237,7 @@ The first generation after model load is slower than warm requests. Live validat
 
 ### Remote diagnostics return HTTP 403
 
-`GET /system/diagnose` is a host-diagnostics endpoint restricted to loopback or a direct administrator API key. A browser `ov_session` cookie receives HTTP `403 {"detail":"loopback origin or admin API key required"}`, while the same request with `Authorization: Bearer <omni_api_key>` returns HTTP `200`. Use the Bearer key from a trusted terminal, inspect logs through Canvas, or query the Pod directly for remote diagnostics.
+`GET /system/diagnose` is a host-diagnostics endpoint restricted to loopback or a direct administrator API key. A browser `ov_session` cookie receives HTTP `403 {"detail":"loopback origin or admin API key required"}`, while `GET /api/settings/diagnostics` succeeds with the browser `ov_session` cookie in `0.6.2` (HTTP `200`). Use the Bearer key from a trusted terminal, inspect logs through Canvas, or query the Pod directly for host-level diagnostics.
 
 ### AudioSeal watermarking is unavailable
 
@@ -256,13 +256,13 @@ Periodic `services.diarization_runtime Sortformer model not found ... LocalEntry
 
 ### Getting Help
 
-- [VoiceStudio documentation](https://github.com/debpalash/VoiceStudio/tree/v0.6.1/docs)
-- [VoiceStudio Docker guide](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/docs/install/docker.md)
+- [VoiceStudio documentation](https://github.com/debpalash/VoiceStudio/tree/v0.6.2/docs)
+- [VoiceStudio Docker guide](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/docs/install/docker.md)
 - [VoiceStudio GitHub issues](https://github.com/debpalash/VoiceStudio/issues)
 - [Sealos documentation](https://sealos.io/docs)
 
 ## License
 
-VoiceStudio application code is licensed under the [GNU Affero General Public License v3.0 only](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/LICENSE) (`AGPL-3.0-only`). The bundled `omnivoice` Python package is separately licensed under [Apache License 2.0](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/LICENSE-NOTICE.md). Downloaded model weights are not covered by the application license.
+VoiceStudio application code is licensed under the [GNU Affero General Public License v3.0 only](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/LICENSE) (`AGPL-3.0-only`). The bundled `omnivoice` Python package is separately licensed under [Apache License 2.0](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/LICENSE-NOTICE.md). Downloaded model weights are not covered by the application license.
 
-The default `k2-fsa/OmniVoice` model card states that its pre-trained weights are non-commercial (`CC-BY-NC`, version unspecified) and its audio tokenizer carries separate Higgs Audio 2 and Meta Llama 3 terms. Review the [OmniVoice model card](https://huggingface.co/k2-fsa/OmniVoice), the [VoiceStudio license notice](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/LICENSE-NOTICE.md), and the in-app model license disclosure before commercial deployment or redistribution. Each optional model carries its own terms. This Sealos template is distributed under the templates repository license.
+The default `k2-fsa/OmniVoice` model card states that its pre-trained weights are non-commercial (`CC-BY-NC`, version unspecified) and its audio tokenizer carries separate Higgs Audio 2 and Meta Llama 3 terms. Review the [OmniVoice model card](https://huggingface.co/k2-fsa/OmniVoice), the [VoiceStudio license notice](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/LICENSE-NOTICE.md), and the in-app model license disclosure before commercial deployment or redistribution. Each optional model carries its own terms. This Sealos template is distributed under the templates repository license.
