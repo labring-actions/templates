@@ -1,0 +1,1144 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: typetype
+spec:
+  title: TypeType
+  url: https://typetype.video/
+  gitRepo: https://github.com/TypeType-Video/TypeType
+  author: TypeType
+  description: Self-hosted, ad-free video platform for YouTube, Twitch, NicoNico, and BiliBili with a Go API server, web frontend, media downloader, headless token service, PostgreSQL, Redis, and optional Sealos Object Storage.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/typetype/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/typetype/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/typetype/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+    - backend
+  defaults:
+    app_name:
+      type: string
+      value: typetype-${{ random(8) }}
+    app_host:
+      type: string
+      value: typetype-${{ random(8) }}
+    youtube_internal_token:
+      type: string
+      value: ${{ random(48) }}
+    youtube_session_key:
+      type: string
+      value: ${{ random(48) }}
+    plugin_secret_key:
+      type: string
+      value: ${{ random(48) }}
+  inputs:
+    enable_s3_storage:
+      description: Store downloaded media artifacts in a private Sealos Object Storage bucket instead of the local 1Gi PVC.
+      type: boolean
+      default: 'false'
+      required: false
+  i18n:
+    zh:
+      description: 开源、无广告、可自托管的 YouTube、Twitch、NicoNico 与 BiliBili 视频平台，包含 Go 后端、Web 前端、下载器、Token 服务、PostgreSQL、Redis 与可选 Sealos 对象存储。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/typetype/README_zh.md
+      inputs:
+        enable_s3_storage:
+          description: 启用私有 Sealos 对象存储桶保存下载产物；关闭时使用本地 1Gi PVC 存储。
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+---
+${{ endif() }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  componentSpecs:
+    - componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      name: postgresql
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+  terminationPolicy: Delete
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-redis
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-redis
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    kb.io/database: redis-7.2.7
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/version: 7.2.7
+    clusterdefinition.kubeblocks.io/name: redis
+    clusterversion.kubeblocks.io/name: redis-7.2.7
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+    topologyKeys:
+      - kubernetes.io/hostname
+  clusterDefinitionRef: redis
+  componentSpecs:
+    - componentDef: redis-7
+      name: redis
+      replicas: 1
+      enabledLogs:
+        - running
+      env:
+        - name: CUSTOM_SENTINEL_MASTER_NAME
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      serviceVersion: 7.2.7
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+    - componentDef: redis-sentinel-7
+      name: redis-sentinel
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      serviceVersion: 7.2.7
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+  terminationPolicy: Delete
+  topology: replication
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      containers:
+        - name: pgsql-init
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 90); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1
+              for db in typetype typetype_downloader; do
+                exists=$(psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='${db}';")
+                if [ "$exists" != "1" ]; then
+                  psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE ${db};"
+                fi
+              done
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-token
+  annotations:
+    originImageName: ghcr.io/typetype-video/typetype-token:1.24.1@sha256:5f2caa09bd597bba0fa5b9ddfe3ca46c9a169c350e4e171e5f1cfbcfc88b3b1d
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/TypeType-Video/TypeType/blob/main/docker-compose.yml
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-token
+  labels:
+    app: ${{ defaults.app_name }}-token
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-token
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-token
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-token
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: ${{ defaults.app_name }}-token
+          image: ghcr.io/typetype-video/typetype-token:1.24.1@sha256:5f2caa09bd597bba0fa5b9ddfe3ca46c9a169c350e4e171e5f1cfbcfc88b3b1d
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: YOUTUBE_REMOTE_LOGIN_ENABLED
+              value: 'true'
+            - name: YOUTUBE_REMOTE_LOGIN_HEADLESS
+              value: 'true'
+            - name: YOUTUBE_REMOTE_LOGIN_INTERNAL_TOKEN
+              value: '${{ defaults.youtube_internal_token }}'
+            - name: YOUTUBE_REMOTE_LOGIN_CALLBACK_ORIGIN
+              value: http://${{ defaults.app_name }}-server:8080
+            - name: YOUTUBE_REMOTE_LOGIN_MAX_SESSIONS
+              value: '2'
+            - name: YOUTUBE_REMOTE_LOGIN_FRAME_FPS
+              value: '10'
+            - name: YOUTUBE_REMOTE_LOGIN_MAX_FRAME_BYTES
+              value: '524288'
+          ports:
+            - name: http
+              containerPort: 8081
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 51Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: 1
+              memory: 512Mi
+              ephemeral-storage: 1Gi
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-downloader
+  annotations:
+    originImageName: ghcr.io/typetype-video/typetype-downloader:1.24.1@sha256:2be7a97f8d16481f2e16e1b8103165315f097d270bab03b685e820cfdd6548dd
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/TypeType-Video/TypeType/blob/main/docker-compose.yml
+    docker-to-sealos.resource-override-source: 'Live Sealos tuning on 2026-12-23: web (500m/128Mi) used 22.9MiB (2/83 throttled, oom 0); downloader tightened from 1/256Mi (6.2MiB, 0/17) to 500m/128Mi (6.2MiB, 0/6, oom 0); token (1/512Mi) used 219.9MiB (23/96 cold-start, oom 0); server (1/256Mi) started cleanly with GOMEMLIMIT=64MiB.'
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-downloader
+  labels:
+    app: ${{ defaults.app_name }}-downloader
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-downloader
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-downloader
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-downloader
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      initContainers:
+        - name: wait-for-pg-dl
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 90); do
+                if psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d typetype_downloader -c "SELECT 1" >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "PostgreSQL database typetype_downloader not ready in time" >&2
+              exit 1
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      containers:
+        - name: ${{ defaults.app_name }}-downloader
+          image: ghcr.io/typetype-video/typetype-downloader:1.24.1@sha256:2be7a97f8d16481f2e16e1b8103165315f097d270bab03b685e820cfdd6548dd
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: HTTP_PORT
+              value: '18093'
+            - name: PUBLIC_BASE_URL
+              value: /api/downloader
+            - name: TYPETYPE_API_BASE
+              value: http://${{ defaults.app_name }}-server:8080
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DB_URL
+              value: jdbc:postgresql://$(PG_HOST):$(PG_PORT)/typetype_downloader
+            - name: MAX_CONCURRENT_WORKERS
+              value: '2'
+            - name: MAX_QUEUE_SIZE
+              value: '100'
+            - name: JOB_TTL_SECONDS
+              value: '600'
+            - name: DOWNLOAD_WORKERS
+              value: '8'
+            - name: DOWNLOAD_CHUNK_SIZE
+              value: '10485760'
+            - name: DOWNLOAD_RANGE_MODE
+              value: query
+            - name: MUXER
+              value: avformat
+            - name: DATA_DIR
+              value: /app/data
+            - name: STORAGE_MIN_FREE_BYTES
+              value: '104857600'
+            - name: STORAGE_MIN_FREE_PERCENT
+              value: '5'
+            - name: STORAGE_BACKEND
+              value: s3
+            - name: S3_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: S3_ENDPOINT
+              value: https://$(S3_EXTERNAL_ENDPOINT)
+            - name: S3_PUBLIC_ENDPOINT
+              value: https://$(S3_EXTERNAL_ENDPOINT)
+            - name: S3_REGION
+              value: us-east-1
+            - name: S3_PATH_STYLE
+              value: 'true'
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: S3_ARTIFACT_TTL_SECONDS
+              value: '7200'
+          ports:
+            - name: http
+              containerPort: 18093
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+              ephemeral-storage: 1Gi
+---
+${{ else() }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-downloader
+  annotations:
+    originImageName: ghcr.io/typetype-video/typetype-downloader:1.24.1@sha256:2be7a97f8d16481f2e16e1b8103165315f097d270bab03b685e820cfdd6548dd
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/TypeType-Video/TypeType/blob/main/docker-compose.yml
+    docker-to-sealos.resource-override-source: 'Live Sealos tuning on 2026-12-23: web (500m/128Mi) used 22.9MiB (2/83 throttled, oom 0); downloader tightened from 1/256Mi (6.2MiB, 0/17) to 500m/128Mi (6.2MiB, 0/6, oom 0); token (1/512Mi) used 219.9MiB (23/96 cold-start, oom 0); server (1/256Mi) started cleanly with GOMEMLIMIT=64MiB.'
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-downloader
+  labels:
+    app: ${{ defaults.app_name }}-downloader
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-downloader
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-downloader
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-downloader
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-downloader
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      initContainers:
+        - name: wait-for-pg-dl
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 90); do
+                if psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d typetype_downloader -c "SELECT 1" >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "PostgreSQL database typetype_downloader not ready in time" >&2
+              exit 1
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      containers:
+        - name: ${{ defaults.app_name }}-downloader
+          image: ghcr.io/typetype-video/typetype-downloader:1.24.1@sha256:2be7a97f8d16481f2e16e1b8103165315f097d270bab03b685e820cfdd6548dd
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: HTTP_PORT
+              value: '18093'
+            - name: PUBLIC_BASE_URL
+              value: /api/downloader
+            - name: TYPETYPE_API_BASE
+              value: http://${{ defaults.app_name }}-server:8080
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DB_URL
+              value: jdbc:postgresql://$(PG_HOST):$(PG_PORT)/typetype_downloader
+            - name: MAX_CONCURRENT_WORKERS
+              value: '2'
+            - name: MAX_QUEUE_SIZE
+              value: '100'
+            - name: JOB_TTL_SECONDS
+              value: '600'
+            - name: DOWNLOAD_WORKERS
+              value: '8'
+            - name: DOWNLOAD_CHUNK_SIZE
+              value: '10485760'
+            - name: DOWNLOAD_RANGE_MODE
+              value: query
+            - name: MUXER
+              value: avformat
+            - name: DATA_DIR
+              value: /app/data
+            - name: STORAGE_MIN_FREE_BYTES
+              value: '104857600'
+            - name: STORAGE_MIN_FREE_PERCENT
+              value: '5'
+            - name: STORAGE_BACKEND
+              value: local
+          ports:
+            - name: http
+              containerPort: 18093
+              protocol: TCP
+          volumeMounts:
+            - name: vn-appvn-data
+              mountPath: /app/data
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+              ephemeral-storage: 1Gi
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-appvn-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+${{ endif() }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-server
+  annotations:
+    originImageName: ghcr.io/typetype-video/typetype-server-go:1.24.1@sha256:9263b8d99c5610f925c8c2c4d674aa4619e708a1aeb230e55be061552e7739c7
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/TypeType-Video/TypeType/blob/main/docker-compose.yml
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-server
+  labels:
+    app: ${{ defaults.app_name }}-server
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-server
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-server
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-server
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      initContainers:
+        - name: wait-for-pg
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 90); do
+                if psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d typetype -c "SELECT 1" >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "PostgreSQL database typetype not ready in time" >&2
+              exit 1
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      containers:
+        - name: ${{ defaults.app_name }}-server
+          image: ghcr.io/typetype-video/typetype-server-go:1.24.1@sha256:9263b8d99c5610f925c8c2c4d674aa4619e708a1aeb230e55be061552e7739c7
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ALLOWED_ORIGINS
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: AUTH_SESSION_TTL_DAYS
+              value: '30'
+            - name: AUTH_ALLOW_INSECURE_COOKIES
+              value: 'false'
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: DATABASE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DATABASE_URL
+              value: jdbc:postgresql://$(PG_HOST):$(PG_PORT)/typetype
+            - name: REDIS_HOST
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: REDIS_PORT
+              value: '6379'
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+            - name: DRAGONFLY_URL
+              value: redis://default:$(REDIS_PASSWORD)@$(REDIS_HOST):$(REDIS_PORT)/0
+            - name: DOWNLOADER_SERVICE_URL
+              value: http://${{ defaults.app_name }}-downloader:18093
+            - name: SUBTITLE_SERVICE_URL
+              value: http://${{ defaults.app_name }}-token:8081
+            - name: YOUTUBE_REMOTE_LOGIN_ENABLED
+              value: 'true'
+            - name: YOUTUBE_REMOTE_LOGIN_SERVICE_URL
+              value: http://${{ defaults.app_name }}-token:8081
+            - name: YOUTUBE_REMOTE_LOGIN_CALLBACK_BASE_URL
+              value: http://${{ defaults.app_name }}-server:8080
+            - name: YOUTUBE_REMOTE_LOGIN_INTERNAL_TOKEN
+              value: '${{ defaults.youtube_internal_token }}'
+            - name: YOUTUBE_SESSION_ENCRYPTION_KEY
+              value: '${{ defaults.youtube_session_key }}'
+            - name: PLUGIN_SECRET_ENCRYPTION_KEY
+              value: '${{ defaults.plugin_secret_key }}'
+            - name: YOUTUBE_REMOTE_LOGIN_TTL_MS
+              value: '480000'
+            - name: YOUTUBE_REMOTE_LOGIN_MAX_SESSIONS
+              value: '2'
+            - name: YOUTUBE_REMOTE_LOGIN_MAX_FRAME_BYTES
+              value: '524288'
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 25Mi
+            limits:
+              cpu: 1
+              memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/typetype-video/typetype:1.24.1@sha256:6e68f0482a7b26126c527f7be7a6860ab73c3d7e663fe342c0e7cfcdb5ceefc0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/TypeType-Video/TypeType/blob/main/docker-compose.yml
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/typetype-video/typetype:1.24.1@sha256:6e68f0482a7b26126c527f7be7a6860ab73c3d7e663fe342c0e7cfcdb5ceefc0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: TYPETYPE_SERVER_HOST
+              value: ${{ defaults.app_name }}-server.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: TYPETYPE_SERVER_PORT
+              value: '8080'
+            - name: TYPETYPE_TOKEN_HOST
+              value: ${{ defaults.app_name }}-token.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: TYPETYPE_TOKEN_PORT
+              value: '8081'
+            - name: TYPETYPE_DOWNLOADER_HOST
+              value: ${{ defaults.app_name }}-downloader.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: TYPETYPE_DOWNLOADER_PORT
+              value: '18093'
+          ports:
+            - name: http
+              containerPort: 80
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /api/version/web
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /api/version/web
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /api/version/web
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-token
+  labels:
+    app: ${{ defaults.app_name }}-token
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-token
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-downloader
+  labels:
+    app: ${{ defaults.app_name }}-downloader
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-downloader
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 18093
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-downloader
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-server
+  labels:
+    app: ${{ defaults.app_name }}-server
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-server
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-server
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/typetype/logo.png
+  name: TypeType
+  type: link
