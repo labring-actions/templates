@@ -1,0 +1,553 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: jesse
+spec:
+  title: Jesse
+  url: https://jesse.trade
+  gitRepo: https://github.com/jesse-ai/jesse
+  author: jesse-ai
+  description: Self-hosted Python algorithmic trading framework and web workbench for strategy editing, backtesting, optimization, Monte Carlo analysis, and MCP integration, backed by PostgreSQL.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/jesse/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/jesse/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/jesse/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+    - backend
+  defaults:
+    app_name:
+      type: string
+      value: jesse-${{ random(8) }}
+    app_host:
+      type: string
+      value: jesse-${{ random(8) }}
+  inputs:
+    dashboard_password:
+      description: Required non-empty password for the Jesse dashboard login and derived MCP bearer token.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 可自托管的 Python 量化交易框架与 Web 工作台，支持策略编辑、回测、参数优化、蒙特卡洛分析与 MCP 接入，使用 PostgreSQL 持久化存储。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/jesse/README_zh.md
+      inputs:
+        dashboard_password:
+          description: 必填的非空密码，用于登录 Jesse 仪表盘并派生 MCP Bearer 令牌。
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+  name: ${{ defaults.app_name }}-pg
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+  name: ${{ defaults.app_name }}-pg
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+  name: ${{ defaults.app_name }}-pg
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+  name: ${{ defaults.app_name }}-pg
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  componentSpecs:
+    - componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      name: postgresql
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+  terminationPolicy: Delete
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      containers:
+        - name: pgsql-init
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PG_DATABASE
+              value: jesse_db
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 90); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1
+              exists=$(psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -v db="$PG_DATABASE" -tA <<'SQL'
+              SELECT 1 FROM pg_database WHERE datname = :'db';
+              SQL
+              )
+              if [ "$exists" != "1" ]; then
+                psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 -v db="$PG_DATABASE" <<'SQL'
+                CREATE DATABASE :"db";
+              SQL
+              fi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-etcvn-jessevn-bootstrapvn-sh: |
+    #!/bin/sh
+    set -eu
+    export PGPASSWORD="$POSTGRES_PASSWORD"
+    for i in $(seq 1 90); do
+      if pg_isready -h "$POSTGRES_HOST" -p "$POSTGRES_PORT" -U "$POSTGRES_USERNAME" -d "$POSTGRES_NAME" >/dev/null 2>&1; then
+        break
+      fi
+      sleep 2
+    done
+    pg_isready -h "$POSTGRES_HOST" -p "$POSTGRES_PORT" -U "$POSTGRES_USERNAME" -d "$POSTGRES_NAME" >/dev/null 2>&1
+    mkdir -p /home/strategies/ExampleStrategy /home/storage/logs
+    [ -f /home/__init__.py ] || : > /home/__init__.py
+    [ -f /home/strategies/__init__.py ] || : > /home/strategies/__init__.py
+    [ -f /home/storage/__init__.py ] || : > /home/storage/__init__.py
+    if [ ! -f /home/strategies/ExampleStrategy/__init__.py ]; then
+      cat <<'PY' > /home/strategies/ExampleStrategy/__init__.py
+    from jesse.strategies import Strategy, cached
+    import jesse.indicators as ta
+    from jesse import utils
+
+    class ExampleStrategy(Strategy):
+        def should_long(self) -> bool:
+            return False
+
+        def should_short(self) -> bool:
+            return False
+
+        def should_cancel_entry(self) -> bool:
+            return False
+
+        def go_long(self):
+            pass
+
+        def go_short(self):
+            pass
+    PY
+    fi
+    tmp_env=/home/.env.tmp
+    umask 077
+    {
+      printf 'PASSWORD=%s\n' "$PASSWORD"
+      printf 'APP_PORT=%s\n' "$APP_PORT"
+      printf 'LSP_PORT=%s\n' "$LSP_PORT"
+      printf 'DASHBOARD_URL=%s\n' "$DASHBOARD_URL"
+      printf 'MCP_LOG_IN_TERMINAL=%s\n' "$MCP_LOG_IN_TERMINAL"
+      printf 'POSTGRES_HOST=%s\n' "$POSTGRES_HOST"
+      printf 'POSTGRES_PORT=%s\n' "$POSTGRES_PORT"
+      printf 'POSTGRES_NAME=%s\n' "$POSTGRES_NAME"
+      printf 'POSTGRES_USERNAME=%s\n' "$POSTGRES_USERNAME"
+      printf 'POSTGRES_PASSWORD=%s\n' "$POSTGRES_PASSWORD"
+      printf 'TIMESCALEDB_ENABLED=%s\n' "$TIMESCALEDB_ENABLED"
+    } > "$tmp_env"
+    chmod 600 "$tmp_env"
+    mv "$tmp_env" /home/.env
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: docker.io/salehmir/jesse:3.7.7@sha256:3d10541cd9e751cae1664943e3b3103d594b7521d50db5028b3277d9a2d56e15
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/jesse-ai/project-template/blob/master/docker/docker-compose.yml
+    docker-to-sealos.resource-override-source: 'Live Sealos tuning on 2026-12-23: initial 1 CPU / 512Mi recorded 46/206 (22.3%) CFS throttled periods and 510.6MiB memory peak, and the default 100Mi ephemeral-storage LimitRange evicted Pods while downloading python-language-server v1.0.11. Final 2 CPU / 1024Mi (200m / 102Mi requests) with 500Mi / 2Gi ephemeral-storage completed cold start, LSP install, 30 PostgreSQL tables, login, and MCP/API checks with 11/1030 (1.07%) cumulative CFS throttling, 0 new throttled periods over a 60s window (12x5s), 616.8MiB peak memory, zero OOM kills, zero evictions, and zero restarts.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        - name: prepare-jesse-project
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /etc/jesse/bootstrap.sh
+          env:
+            - name: PYTHONUNBUFFERED
+              value: '1'
+            - name: PASSWORD
+              value: '${{ inputs.dashboard_password }}'
+            - name: APP_PORT
+              value: '9000'
+            - name: LSP_PORT
+              value: '9001'
+            - name: DASHBOARD_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: MCP_LOG_IN_TERMINAL
+              value: 'true'
+            - name: TIMESCALEDB_ENABLED
+              value: 'FALSE'
+            - name: POSTGRES_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: POSTGRES_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: POSTGRES_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: POSTGRES_NAME
+              value: jesse_db
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-home
+              mountPath: /home
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/jesse/bootstrap.sh
+              subPath: vn-etcvn-jessevn-bootstrapvn-sh
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: docker.io/salehmir/jesse:3.7.7@sha256:3d10541cd9e751cae1664943e3b3103d594b7521d50db5028b3277d9a2d56e15
+          imagePullPolicy: IfNotPresent
+          workingDir: /home
+          command:
+            - jesse
+            - run
+          env:
+            - name: PYTHONUNBUFFERED
+              value: '1'
+            - name: PASSWORD
+              value: '${{ inputs.dashboard_password }}'
+            - name: APP_PORT
+              value: '9000'
+            - name: LSP_PORT
+              value: '9001'
+            - name: DASHBOARD_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: MCP_LOG_IN_TERMINAL
+              value: 'true'
+            - name: TIMESCALEDB_ENABLED
+              value: 'FALSE'
+            - name: POSTGRES_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: POSTGRES_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: POSTGRES_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: POSTGRES_NAME
+              value: jesse_db
+          ports:
+            - name: http
+              containerPort: 9000
+              protocol: TCP
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 200m
+              memory: 102Mi
+              ephemeral-storage: 500Mi
+            limits:
+              cpu: 2
+              memory: 1024Mi
+              ephemeral-storage: 2Gi
+          volumeMounts:
+            - name: vn-home
+              mountPath: /home
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-home
+        annotations:
+          path: /home
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-ws
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: WS
+    nginx.ingress.kubernetes.io/proxy-buffering: 'off'
+    nginx.ingress.kubernetes.io/proxy-http-version: '1.1'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-Proto $scheme;
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /ws
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/jesse/logo.png
+  name: Jesse
+  type: link
