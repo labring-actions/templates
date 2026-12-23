@@ -1,6 +1,6 @@
 # 在 Sealos 上部署和托管 VoiceStudio
 
-VoiceStudio 是自托管、本地优先的 AI 语音工作台，支持声音克隆、声音设计、转写、听写、视频配音和有声书旁白。本 Sealos 模板将固定版本的 CPU `0.6.1` 镜像作为单个 StatefulSet 运行，提供持久化应用数据、预加载的 AudioSeal 水印资源、公网 HTTPS 入口，以及必填的管理员 API 密钥。
+VoiceStudio 是自托管、本地优先的 AI 语音工作台，支持声音克隆、声音设计、转写、听写、视频配音和有声书旁白。本 Sealos 模板将固定版本的 CPU `0.6.2` 镜像作为单个 StatefulSet 运行，提供持久化应用数据、预加载的 AudioSeal 水印资源、公网 HTTPS 入口，以及必填的管理员 API 密钥。
 
 ![VoiceStudio 官网截图](https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/voicestudio/website-screenshot.webp)
 
@@ -35,12 +35,12 @@ Sealos 线上验证确认，Pod 在纯 CPU 的 `8` CPU / `8192Mi` 配置下进�
 ### 部署相关链接
 
 - [VoiceStudio 官网](https://voicestudio.sh)：产品介绍、版本与项目入口。
-- [VoiceStudio 文档](https://github.com/debpalash/VoiceStudio/tree/v0.6.1/docs)：功能指南、引擎说明、API 参考、许可证与故障排查。
+- [VoiceStudio 文档](https://github.com/debpalash/VoiceStudio/tree/v0.6.2/docs)：功能指南、引擎说明、API 参考、许可证与故障排查。
 - [VoiceStudio GitHub 仓库](https://github.com/debpalash/VoiceStudio)：源码、问题反馈、发布历史与项目文档。
-- [VoiceStudio Docker 安装指南](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/docs/install/docker.md)：CPU、CUDA 和 ROCm 容器说明、环境变量及服务器模式认证要点。
-- [官方 Docker Compose 文件](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/deploy/docker-compose.yml)：上游运行契约，包括 `3900` 端口、`OMNIVOICE_DATA_DIR`、`HF_HOME`、API 密钥与健康检查。
-- [API 认证指南](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/docs/api-auth.md)：管理员 API 密钥、Cookie 会话交换、Bearer 用法、速率限制和远程访问边界。
-- [VoiceStudio v0.6.1 发布页](https://github.com/debpalash/VoiceStudio/releases/tag/v0.6.1)：与固定镜像对应的发布资产和版本历史。
+- [VoiceStudio Docker 安装指南](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/docs/install/docker.md)：CPU、CUDA 和 ROCm 容器说明、环境变量及服务器模式认证要点。
+- [官方 Docker Compose 文件](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/deploy/docker-compose.yml)：上游运行契约，包括 `3900` 端口、`OMNIVOICE_DATA_DIR`、`HF_HOME`、API 密钥与健康检查。
+- [API 认证指南](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/docs/api-auth.md)：管理员 API 密钥、Cookie 会话交换、Bearer 用法、速率限制和远程访问边界。
+- [VoiceStudio v0.6.2 发布页](https://github.com/debpalash/VoiceStudio/releases/tag/v0.6.2)：与固定镜像对应的发布资产和版本历史。
 - [OmniVoice 模型卡](https://huggingface.co/k2-fsa/OmniVoice)：模型架构、能力、许可证声明和上游条款。
 - [VoiceStudio GitHub 问题反馈](https://github.com/debpalash/VoiceStudio/issues)：上游缺陷报告与支持请求。
 
@@ -51,7 +51,7 @@ Sealos 线上验证确认，Pod 在纯 CPU 的 `8` CPU / `8192Mi` 配置下进�
 - **Template CR（`Template/voicestudio`）**：定义 VoiceStudio 标题、官网、GitHub 仓库、中英文描述、图标、截图、README 链接、`ai` 和 `tool` 分类、自动生成的 `app_name` 与 `app_host` 默认值，以及必填字符串输入 `omni_api_key`。
 - **StatefulSet（`${{ defaults.app_name }}`）**：固定运行单副本，设置 `revisionHistoryLimit: 1`，`serviceName` 与生成的应用名一致，Launchpad 最小和最大副本注解均固定为 `1`。Pod 设置 `automountServiceAccountToken: false`、`terminationGracePeriodSeconds: 30` 和 `seccompProfile: RuntimeDefault`。
 - **初始化容器（`cache-audioseal`）**：在主容器前运行固定版本的 Alpine `3.23.3` 镜像，挂载同一个 `/data` 持久化卷并执行 ConfigMap 提供的 shell 脚本。它从 `hf-mirror.com` 下载 `generator_base.pth` 和 `detector_base.pth`，校验 SHA-256 摘要，对瞬时失败重试，复用有效缓存文件，并把两个检查点写入 `/data/cache/audioseal`。容器移除全部 Linux capabilities 并禁止提权。
-- **VoiceStudio 主容器（`${{ defaults.app_name }}`）**：运行 `docker.io/palashdeb/omnivoice-studio:0.6.1@sha256:84ceb32078bc2f6bb74940c8452ad5affcad60ad14985464f3d99bb893046a99`，在名为 `http` 的 `3900/tcp` 端口提供 SPA、API 与 WebSocket 路由，并把 `vn-data` 卷挂载到 `/data`。容器使用镜像默认运行时用户，移除全部 Linux capabilities 并禁止提权。
+- **VoiceStudio 主容器（`${{ defaults.app_name }}`）**：运行 `docker.io/palashdeb/omnivoice-studio:0.6.2@sha256:004e24632d7ecf18654f4dae8d773ee070a52868dc799cb856dc53744da395d5`，在名为 `http` 的 `3900/tcp` 端口提供 SPA、API 与 WebSocket 路由，并把 `vn-data` 卷挂载到 `/data`。容器使用镜像默认运行时用户，移除全部 Linux capabilities 并禁止提权。
 - **ConfigMap（`${{ defaults.app_name }}`）**：以键 `vn-optvn-sealosvn-audiosealvn-initvn-sh` 保存 `cache-audioseal` 预加载脚本，并通过 `subPath` 以只读方式挂载到初始化容器的 `/opt/sealos/audioseal-init.sh`。
 - **持久化卷声明（`vn-data`）**：`volumeClaimTemplates` 条目在 `openebs-backup` 上申请 `1Gi` `ReadWriteOnce` 卷，带有 Sealos 的 `path: /data` 和 `value: '1'` 注解，并同时挂载到两个容器的 `/data`。该卷保存 SQLite 数据库、声音档案、生成的 WAV 文件、设置、日志与 AudioSeal 缓存。
 - **临时模型缓存（`/models/huggingface`）**：位于容器可写层，不挂载 PVC。它保存 OmniVoice 和可选模型的 Hugging Face 缓存；替换 Pod 会清空该目录，因此 Pod 重建后必须重新安装模型权重。
@@ -62,12 +62,12 @@ Sealos 线上验证确认，Pod 在纯 CPU 的 `8` CPU / `8192Mi` 配置下进�
 
 **配置：**
 
-- **镜像与端口**：主容器固定为 `docker.io/palashdeb/omnivoice-studio:0.6.1@sha256:84ceb32078bc2f6bb74940c8452ad5affcad60ad14985464f3d99bb893046a99`，使用 `imagePullPolicy: IfNotPresent`。初始化容器固定为 `public.ecr.aws/docker/library/alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659`。VoiceStudio 监听 `3900/tcp`，Service 把 `80` 映射到该命名端口。
+- **镜像与端口**：主容器固定为 `docker.io/palashdeb/omnivoice-studio:0.6.2@sha256:004e24632d7ecf18654f4dae8d773ee070a52868dc799cb856dc53744da395d5`，使用 `imagePullPolicy: IfNotPresent`。初始化容器固定为 `public.ecr.aws/docker/library/alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659`。VoiceStudio 监听 `3900/tcp`，Service 把 `80` 映射到该命名端口。
 - **必填 API 密钥**：`omni_api_key` 为必填项，并注入为 `OMNIVOICE_API_KEY`。取值必须不含纯空白，并应使用高熵随机密钥。浏览器通过 `POST /api/auth/session` 一次性交换为不透明的 `ov_session` Cookie，API 客户端直接发送 `Authorization: Bearer <omni_api_key>`。
 - **服务器模式与主机名**：`OMNIVOICE_SERVER_MODE=1` 启用无头服务器认证行为，`OMNIVOICE_ALLOWED_HOSTS=.${{ SEALOS_CLOUD_DOMAIN }}` 允许生成的 Ingress 主机名，`OMNIVOICE_ANALYTICS_DISABLED=1` 关闭可选产品分析，`TZ=Asia/Shanghai` 设置容器时区。
 - **数据与模型路径**：`OMNIVOICE_DATA_DIR=/data`、`AUDIOSEAL_CACHE_DIR=/data/cache`、`HF_HOME=/models/huggingface`、`HF_ENDPOINT=https://hf-mirror.com`、`PYTHONPATH=/app/backend`、`PYTHONUNBUFFERED=1`。持久化卷只有 `1Gi`；默认 OmniVoice 缓存放在 `/data` 之外的 `/models/huggingface`。
 - **AudioSeal 预加载**：初始化容器下载 `generator_base.pth`，其 SHA-256 为 `7a845b5fbe9364a63a3909d8ab3fe064d13a76ae4c2e983573e08c69b7b51748`；下载 `detector_base.pth`，其 SHA-256 为 `8a78e8a83584113523e161fc599fcab10fd0e94c04d2eb9d2fa1e9ec91ab69d9`。脚本最多线性退避重试六次，若无法把已校验检查点写入 `/data/cache/audioseal`，则阻止 Pod 启动。
-- **公开路由与端口**：`/` 提供登录页和工作台 SPA。`/health` 返回版本为 `0.6.1` 的 JSON；`/setup/status`、`/setup/preflight`、`/models/install`、`/models/licenses/*`、`/projects`、`/profiles`、`/generate`、`/audio/<id>.wav`、`/watermark/detect`、`/watermark/status` 和 OpenAI 兼容路由除公开静态壳资源外均需要配置的凭据。未认证访问受保护接口返回 HTTP `401` 与 `{"detail":"API key required"}`；已认证访问未知路由返回 HTTP `404`。
+- **公开路由与端口**：`/` 提供登录页和工作台 SPA。`/health` 返回版本为 `0.6.2` 的 JSON；`/setup/status`、`/setup/preflight`、`/models/install`、`/models/licenses/*`、`/projects`、`/profiles`、`/generate`、`/audio/<id>.wav`、`/watermark/detect`、`/watermark/status` 和 OpenAI 兼容路由除公开静态壳资源外均需要配置的凭据。未认证访问受保护接口返回 HTTP `401` 与 `{"detail":"API key required"}`；已认证访问未知路由返回 HTTP `404`。
 - **健康探针**：启动探针与存活探针调用 `http` 端口上的 `GET /health`，就绪探针同样调用 `GET /health`。启动探针周期 5 秒、超时 5 秒、失败阈值 `120`（10 分钟）；就绪探针周期 10 秒、阈值 `3`；存活探针周期 30 秒、阈值 `3`。
 - **安全上下文**：Pod 禁用 ServiceAccount token 自动挂载，启用 `RuntimeDefault` seccomp，两个容器均禁止提权并移除全部 Linux capabilities。Pod 使用镜像运行时用户，并依靠挂载的 `/data` 目录进行持久化写入。
 - **首次启动行为**：初始化容器下载或复用 AudioSeal 检查点，后端启动并暴露登录页与初始化接口，用户首次登录后进入初始化向导。向导依次检查系统资源、选择模型包、记录隐私偏好并进入工作台。合成语音前必须阅读并接受 `k2-fsa/OmniVoice` 模型许可证，并完成模型安装。
@@ -237,7 +237,7 @@ kubectl -n <namespace> exec <pod-name> -c <app-name> -- sh -lc 'cat /sys/fs/cgro
 
 ### 远程诊断返回 HTTP 403
 
-`GET /system/diagnose` 是主机诊断接口，只允许回环来源或直接管理员 API 密钥。浏览器 `ov_session` Cookie 会收到 HTTP `403 {"detail":"loopback origin or admin API key required"}`，而使用 `Authorization: Bearer <omni_api_key>` 的同一请求返回 HTTP `200`。远程诊断应使用受信任终端中的 Bearer 密钥、通过 Canvas 查看日志，或直接查询 Pod。
+`GET /system/diagnose` 是主机诊断接口，只允许回环来源或直接管理员 API 密钥。浏览器 `ov_session` Cookie 会收到 HTTP `403 {"detail":"loopback origin or admin API key required"}`；在 `0.6.2` 中，浏览器界面改用 `GET /api/settings/diagnostics`，携带 `ov_session` Cookie 返回 HTTP `200`。主机级诊断仍应使用受信任终端中的 Bearer 密钥、通过 Canvas 查看日志，或直接查询 Pod。
 
 ### AudioSeal 水印不可用
 
@@ -256,13 +256,13 @@ kubectl -n <namespace> exec <pod-name> -c <app-name> -- ls -l /data/cache/audios
 
 ### 获取帮助
 
-- [VoiceStudio 文档](https://github.com/debpalash/VoiceStudio/tree/v0.6.1/docs)
-- [VoiceStudio Docker 指南](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/docs/install/docker.md)
+- [VoiceStudio 文档](https://github.com/debpalash/VoiceStudio/tree/v0.6.2/docs)
+- [VoiceStudio Docker 指南](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/docs/install/docker.md)
 - [VoiceStudio GitHub 问题反馈](https://github.com/debpalash/VoiceStudio/issues)
 - [Sealos 文档](https://sealos.io/docs)
 
 ## 许可证
 
-VoiceStudio 应用代码采用 [GNU Affero 通用公共许可证第三版（仅限 AGPL-3.0）](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/LICENSE)。内置的 `omnivoice` Python 包另行采用 [Apache License 2.0](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/LICENSE-NOTICE.md)。下载的模型权重不受应用许可证覆盖。
+VoiceStudio 应用代码采用 [GNU Affero 通用公共许可证第三版（仅限 AGPL-3.0）](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/LICENSE)。内置的 `omnivoice` Python 包另行采用 [Apache License 2.0](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/LICENSE-NOTICE.md)。下载的模型权重不受应用许可证覆盖。
 
-默认 `k2-fsa/OmniVoice` 模型卡声明其预训练权重为非商业许可（`CC-BY-NC`，未指定版本），音频 tokenizer 还包含独立的 Higgs Audio 2 与 Meta Llama 3 条款。商业部署或再分发前，请查看 [OmniVoice 模型卡](https://huggingface.co/k2-fsa/OmniVoice)、[VoiceStudio 许可证说明](https://github.com/debpalash/VoiceStudio/blob/v0.6.1/LICENSE-NOTICE.md)以及应用内的模型许可证披露。每个可选模型均有各自的许可条款。本 Sealos 模板遵循 templates 仓库的许可证。
+默认 `k2-fsa/OmniVoice` 模型卡声明其预训练权重为非商业许可（`CC-BY-NC`，未指定版本），音频 tokenizer 还包含独立的 Higgs Audio 2 与 Meta Llama 3 条款。商业部署或再分发前，请查看 [OmniVoice 模型卡](https://huggingface.co/k2-fsa/OmniVoice)、[VoiceStudio 许可证说明](https://github.com/debpalash/VoiceStudio/blob/v0.6.2/LICENSE-NOTICE.md)以及应用内的模型许可证披露。每个可选模型均有各自的许可条款。本 Sealos 模板遵循 templates 仓库的许可证。
