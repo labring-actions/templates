@@ -108,10 +108,17 @@ Sealos 线上实测（2026-12-23，`enable_s3_storage=false`）：`web`（`500m/
 
 ## 故障排查
 
-- **`/api/*` 返回 `502 Bad Gateway`**：确认 `TYPETYPE_SERVER_HOST`、`TYPETYPE_TOKEN_HOST` 与 `TYPETYPE_DOWNLOADER_HOST` 包含 `.${{ SEALOS_NAMESPACE }}.svc.cluster.local`。nginx `upstream ... resolve;` 下使用短域名会解析失败。
-- **`token` 日志报 `Cannot reach www.youtube.com: ECONNRESET`**：在无法直连 YouTube 的网络环境中属预期现象。请在 Sealos Canvas 中同时为 `server` 与 `token` 设置 `YOUTUBE_OUTBOUND_PROXY_URL` 指向可用代理。
-- **下载器因磁盘空间不足拒绝任务**：本地模式已将 `STORAGE_MIN_FREE_BYTES` 设为 `104857600`（100MiB）、`STORAGE_MIN_FREE_PERCENT` 设为 `5` 以适配 `1Gi` PVC；存储大文件时请扩容 PVC 或开启 `enable_s3_storage=true`。
-- **应用长时间等待数据库**：确认 `${{ defaults.app_name }}-pg-init` Job 已完成并在 PostgreSQL `16.4.0` 中创建了 `typetype` 与 `typetype_downloader` 两个数据库。
+### `/api/*` 返回 `502 Bad Gateway`
+
+确认 `TYPETYPE_SERVER_HOST`、`TYPETYPE_TOKEN_HOST` 与 `TYPETYPE_DOWNLOADER_HOST` 包含 `.${{ SEALOS_NAMESPACE }}.svc.cluster.local`。nginx `upstream ... resolve;` 下使用短域名会解析失败。
+
+### `token` 日志报 `Cannot reach www.youtube.com: ECONNRESET`
+
+在无法直连 YouTube 的网络环境中属预期现象。请在 Sealos Canvas 中同时为 `server` 与 `token` 设置 `YOUTUBE_OUTBOUND_PROXY_URL` 指向可用代理。
+
+### 下载器因磁盘空间不足拒绝任务
+
+本地模式已将 `STORAGE_MIN_FREE_BYTES` 设为 `104857600`（100MiB）、`STORAGE_MIN_FREE_PERCENT` 设为 `5` 以适配 `1Gi` PVC；存储大文件时请扩容 PVC 或开启 `enable_s3_storage=true`。
 
 ### 官方支持
 

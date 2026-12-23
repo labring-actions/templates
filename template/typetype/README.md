@@ -108,10 +108,17 @@ Keep **PostgreSQL**, **Redis**, **server**, and **token** at `1` replica for per
 
 ## Troubleshooting
 
-- **`502 Bad Gateway` on `/api/*`**: Confirm `TYPETYPE_SERVER_HOST`, `TYPETYPE_TOKEN_HOST`, and `TYPETYPE_DOWNLOADER_HOST` include `.${{ SEALOS_NAMESPACE }}.svc.cluster.local`. Short Kubernetes names fail under nginx `upstream ... resolve;`.
-- **`Cannot reach www.youtube.com: ECONNRESET` in `token` logs**: Expected in regions with restricted outbound access to YouTube. Set `YOUTUBE_OUTBOUND_PROXY_URL` on both `server` and `token` deployments in Sealos Canvas to route YouTube requests through your proxy.
-- **Downloader refuses jobs due to disk space**: Default `local` mode sets `STORAGE_MIN_FREE_BYTES=104857600` (100MiB) and `STORAGE_MIN_FREE_PERCENT=5` to fit the `1Gi` PVC. Expand the PVC or enable `enable_s3_storage=true` for larger files.
-- **Database startup wait**: Verify `${{ defaults.app_name }}-pg-init` completed and created both `typetype` and `typetype_downloader` databases on PostgreSQL `16.4.0`.
+### `/api/*` returns `502 Bad Gateway`
+
+Confirm `TYPETYPE_SERVER_HOST`, `TYPETYPE_TOKEN_HOST`, and `TYPETYPE_DOWNLOADER_HOST` include `.${{ SEALOS_NAMESPACE }}.svc.cluster.local`. Short Kubernetes names fail under nginx `upstream ... resolve;`.
+
+### `Cannot reach www.youtube.com: ECONNRESET` in `token` logs
+
+Expected in regions with restricted outbound access to YouTube. Set `YOUTUBE_OUTBOUND_PROXY_URL` on both `server` and `token` deployments in Sealos Canvas to route YouTube requests through your proxy.
+
+### Downloader refuses jobs due to disk space
+
+Default `local` mode sets `STORAGE_MIN_FREE_BYTES=104857600` (100MiB) and `STORAGE_MIN_FREE_PERCENT=5` to fit the `1Gi` PVC. Expand the PVC or enable `enable_s3_storage=true` for larger files.
 
 ### Official Support
 
