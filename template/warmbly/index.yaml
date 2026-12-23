@@ -1,0 +1,1860 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: warmbly
+spec:
+  title: Warmbly
+  url: https://warmbly.com/
+  gitRepo: https://github.com/warmbly/warmbly
+  author: Warmbly
+  description: Open-source, self-hosted cold outreach and email warmup platform with Go API backend, consumer, worker, Rust tracking pixel, hosted forms, Elixir realtime WebSockets, web dashboard, admin panel, NATS JetStream, PostgreSQL, Redis, and private Sealos Object Storage.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/warmbly/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/warmbly/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/warmbly/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+    - backend
+  defaults:
+    app_name:
+      type: string
+      value: warmbly-${{ random(8) }}
+    app_host:
+      type: string
+      value: warmbly-${{ random(8) }}
+    auth_secret:
+      type: string
+      value: ${{ random(48) }}
+    secret_key_base:
+      type: string
+      value: ${{ random(64) }}
+    internal_api_token:
+      type: string
+      value: ${{ random(48) }}
+    node_broker_token:
+      type: string
+      value: ${{ random(48) }}
+  inputs:
+    kms_local_master_key:
+      description: Required base64-encoded 32-byte master key for sealing mailbox keys (generate with openssl rand -base64 32). Back it up; losing it makes stored mailboxes unrecoverable.
+      type: string
+      required: true
+    credentials_encryption_key:
+      description: Required 64-character hex key for encrypting mailbox credentials at rest (generate with openssl rand -hex 32). Back it up; losing it makes stored mailboxes unrecoverable.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 开源、可自托管的冷邮件营销与邮箱预热平台，包含 Go API、Consumer、Worker、Rust 追踪服务、表单服务、Elixir 实时 WebSocket、用户看板、管理后台、NATS JetStream、PostgreSQL、Redis 与私有 Sealos 对象存储。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/warmbly/README_zh.md
+      inputs:
+        kms_local_master_key:
+          description: 必填的 Base64 编码 32 字节主密钥，用于封装邮箱密钥（可用 openssl rand -base64 32 生成）。请妥善备份，丢失后无法恢复已保存的邮箱凭据。
+        credentials_encryption_key:
+          description: 必填的 64 位十六进制密钥，用于静态加密邮箱凭据（可用 openssl rand -hex 32 生成）。请妥善备份，丢失后无法恢复已保存的邮箱凭据。
+---
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  componentSpecs:
+    - componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      name: postgresql
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+  terminationPolicy: Delete
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-redis
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-redis
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    kb.io/database: redis-7.2.7
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/version: 7.2.7
+    clusterdefinition.kubeblocks.io/name: redis
+    clusterversion.kubeblocks.io/name: redis-7.2.7
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+    topologyKeys:
+      - kubernetes.io/hostname
+  clusterDefinitionRef: redis
+  componentSpecs:
+    - componentDef: redis-7
+      name: redis
+      replicas: 1
+      enabledLogs:
+        - running
+      env:
+        - name: CUSTOM_SENTINEL_MASTER_NAME
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      serviceVersion: 7.2.7
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+    - componentDef: redis-sentinel-7
+      name: redis-sentinel
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      serviceVersion: 7.2.7
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+  terminationPolicy: Delete
+  topology: replication
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      containers:
+        - name: pgsql-init
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 90); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1
+              exists=$(psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='warmbly';")
+              if [ "$exists" != "1" ]; then
+                psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE warmbly;"
+              fi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-nats
+  annotations:
+    originImageName: docker.io/library/nats:2.10-alpine@sha256:b83efabe3e7def1e0a4a31ec6e078999bb17c80363f881df35edc70fcb6bb927
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/warmbly/warmbly/blob/main/deploy/docker-compose.coolify.yml
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-nats
+  labels:
+    app: ${{ defaults.app_name }}-nats
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-nats
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-nats
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-nats
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-nats
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: ${{ defaults.app_name }}-nats
+          image: docker.io/library/nats:2.10-alpine@sha256:b83efabe3e7def1e0a4a31ec6e078999bb17c80363f881df35edc70fcb6bb927
+          imagePullPolicy: IfNotPresent
+          args:
+            - '-js'
+            - '-sd'
+            - /data
+            - '-m'
+            - '8222'
+          ports:
+            - name: client
+              containerPort: 4222
+              protocol: TCP
+            - name: monitor
+              containerPort: 8222
+              protocol: TCP
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: monitor
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: monitor
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: monitor
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-backend
+  annotations:
+    originImageName: ghcr.io/warmbly/warmbly/backend:v0.9.37@sha256:e511ddc3cd8fb4b5c805ec4f98b3fab65bf6e6a7f2fe475ef6a4444d8b10e3b7
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/warmbly/warmbly/blob/main/deploy/docker-compose.coolify.yml
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-backend
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-backend
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        - name: wait-for-pg
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 90); do
+                if psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d warmbly -c "SELECT 1" >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "PostgreSQL database warmbly not ready in time" >&2
+              exit 1
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      containers:
+        - name: ${{ defaults.app_name }}-backend
+          image: ghcr.io/warmbly/warmbly/backend:v0.9.37@sha256:e511ddc3cd8fb4b5c805ec4f98b3fab65bf6e6a7f2fe475ef6a4444d8b10e3b7
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: APP_ENV
+              value: prod
+            - name: GIN_MODE
+              value: release
+            - name: API_HOST
+              value: 0.0.0.0:8080
+            - name: AWS_CONFIG_ENABLED
+              value: 'false'
+            - name: DEPLOYMENT_MODE
+              value: self_hosted
+            - name: DB_MIGRATIONS_ON_START
+              value: 'true'
+            - name: EVENTBUS_PROVIDER
+              value: nats
+            - name: NATS_URL
+              value: nats://${{ defaults.app_name }}-nats:4222
+            - name: CODEC_PROVIDER
+              value: json
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PRIMARY_DB
+              value: postgres://$(PG_USER):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/warmbly?sslmode=disable
+            - name: REDIS_HOST
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: REDIS_PORT
+              value: '6379'
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+            - name: REDIS
+              value: redis://default:$(REDIS_PASSWORD)@$(REDIS_HOST):$(REDIS_PORT)/0
+            - name: KMS_PROVIDER
+              value: local
+            - name: KMS_LOCAL_MASTER_KEY
+              value: '${{ inputs.kms_local_master_key }}'
+            - name: CREDENTIALS_ENCRYPTION_KEY
+              value: '${{ inputs.credentials_encryption_key }}'
+            - name: ENCRYPTED_KEYS_PROVIDER
+              value: postgres
+            - name: BLOB_PROVIDER
+              value: s3
+            - name: BLOB_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: S3_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: AWS_ENDPOINT_URL_S3
+              value: https://$(S3_EXTERNAL_ENDPOINT)
+            - name: AWS_REGION
+              value: us-east-1
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: TASKS_PROVIDER
+              value: local
+            - name: PUBSUB_ENABLED
+              value: 'false'
+            - name: BILLING_PROVIDER
+              value: none
+            - name: CAPTCHA_PROVIDER
+              value: none
+            - name: AUTH_SECRET
+              value: '${{ defaults.auth_secret }}'
+            - name: SECRET_KEY_BASE
+              value: '${{ defaults.secret_key_base }}'
+            - name: INTERNAL_API_TOKEN
+              value: '${{ defaults.internal_api_token }}'
+            - name: NODE_BROKER_TOKEN
+              value: '${{ defaults.node_broker_token }}'
+            - name: APP_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: API_PUBLIC_URL
+              value: https://${{ defaults.app_host }}-api.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: BLOB_PUBLIC_BASE_URL
+              value: https://${{ defaults.app_host }}-api.${{ SEALOS_CLOUD_DOMAIN }}/public
+            - name: CORS_ALLOW_ORIGINS
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }},https://${{ defaults.app_host }}-admin.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: WEBSOCKET_URL
+              value: wss://${{ defaults.app_host }}-ws.${{ SEALOS_CLOUD_DOMAIN }}/socket/websocket
+            - name: TRACKING_DOMAIN
+              value: ${{ defaults.app_host }}-t.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: FORMS_DOMAIN
+              value: ${{ defaults.app_host }}-forms.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: MAIL_TRANSPORT
+              value: log
+            - name: EMAIL_NAME
+              value: Warmbly
+            - name: EMAIL_ADDRESS
+              value: noreply@example.com
+            - name: AUTH_LOGIN_CODE
+              value: 'off'
+            - name: REQUIRE_EMAIL_VERIFICATION
+              value: 'false'
+            - name: DISABLE_REGISTRATION
+              value: invite_only
+            - name: UPDATER_URL
+              value: none
+            - name: GEODB_PATH
+              value: /data/blobs/geo/GeoLite2-City.mmdb
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 25Mi
+            limits:
+              cpu: 1
+              memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-consumer
+  annotations:
+    originImageName: ghcr.io/warmbly/warmbly/consumer:v0.9.37@sha256:5d520a0c498a16ccfb4ecdd363ceb53896d642d731d1284bdf86990d62f922bd
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/warmbly/warmbly/blob/main/deploy/docker-compose.coolify.yml
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-consumer
+  labels:
+    app: ${{ defaults.app_name }}-consumer
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-consumer
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-consumer
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-consumer
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        - name: wait-for-backend
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              for i in $(seq 1 90); do
+                if wget -qO- http://${{ defaults.app_name }}-backend:8080/health >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "warmbly backend not ready in time" >&2
+              exit 1
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      containers:
+        - name: ${{ defaults.app_name }}-consumer
+          image: ghcr.io/warmbly/warmbly/consumer:v0.9.37@sha256:5d520a0c498a16ccfb4ecdd363ceb53896d642d731d1284bdf86990d62f922bd
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: APP_ENV
+              value: prod
+            - name: AWS_CONFIG_ENABLED
+              value: 'false'
+            - name: DEPLOYMENT_MODE
+              value: self_hosted
+            - name: EVENTBUS_PROVIDER
+              value: nats
+            - name: NATS_URL
+              value: nats://${{ defaults.app_name }}-nats:4222
+            - name: CODEC_PROVIDER
+              value: json
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PRIMARY_DB
+              value: postgres://$(PG_USER):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/warmbly?sslmode=disable
+            - name: REDIS_HOST
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: REDIS_PORT
+              value: '6379'
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+            - name: REDIS
+              value: redis://default:$(REDIS_PASSWORD)@$(REDIS_HOST):$(REDIS_PORT)/0
+            - name: KMS_PROVIDER
+              value: local
+            - name: KMS_LOCAL_MASTER_KEY
+              value: '${{ inputs.kms_local_master_key }}'
+            - name: CREDENTIALS_ENCRYPTION_KEY
+              value: '${{ inputs.credentials_encryption_key }}'
+            - name: ENCRYPTED_KEYS_PROVIDER
+              value: postgres
+            - name: BLOB_PROVIDER
+              value: s3
+            - name: BLOB_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: S3_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: AWS_ENDPOINT_URL_S3
+              value: https://$(S3_EXTERNAL_ENDPOINT)
+            - name: AWS_REGION
+              value: us-east-1
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: TASKS_PROVIDER
+              value: local
+            - name: PUBSUB_ENABLED
+              value: 'false'
+            - name: BILLING_PROVIDER
+              value: none
+            - name: CAPTCHA_PROVIDER
+              value: none
+            - name: AUTH_SECRET
+              value: '${{ defaults.auth_secret }}'
+            - name: INTERNAL_API_TOKEN
+              value: '${{ defaults.internal_api_token }}'
+            - name: NODE_BROKER_TOKEN
+              value: '${{ defaults.node_broker_token }}'
+            - name: APP_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: API_PUBLIC_URL
+              value: https://${{ defaults.app_host }}-api.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: BLOB_PUBLIC_BASE_URL
+              value: https://${{ defaults.app_host }}-api.${{ SEALOS_CLOUD_DOMAIN }}/public
+            - name: CORS_ALLOW_ORIGINS
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }},https://${{ defaults.app_host }}-admin.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: WEBSOCKET_URL
+              value: wss://${{ defaults.app_host }}-ws.${{ SEALOS_CLOUD_DOMAIN }}/socket/websocket
+            - name: TRACKING_DOMAIN
+              value: ${{ defaults.app_host }}-t.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: FORMS_DOMAIN
+              value: ${{ defaults.app_host }}-forms.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: MAIL_TRANSPORT
+              value: log
+            - name: EMAIL_NAME
+              value: Warmbly
+            - name: EMAIL_ADDRESS
+              value: noreply@example.com
+            - name: AUTH_LOGIN_CODE
+              value: 'off'
+            - name: REQUIRE_EMAIL_VERIFICATION
+              value: 'false'
+            - name: DISABLE_REGISTRATION
+              value: invite_only
+            - name: GEODB_PATH
+              value: /data/blobs/geo/GeoLite2-City.mmdb
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-worker
+  annotations:
+    originImageName: ghcr.io/warmbly/warmbly/worker:v0.9.37@sha256:cab6d1b4a550301755e8d8d141ef346f49b3a8e866b02959c0e7ff6fba6091bb
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/warmbly/warmbly/blob/main/deploy/docker-compose.coolify.yml
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-worker
+  labels:
+    app: ${{ defaults.app_name }}-worker
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-worker
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-worker
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-worker
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-worker
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        - name: wait-for-backend
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              for i in $(seq 1 90); do
+                if wget -qO- http://${{ defaults.app_name }}-backend:8080/health >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "warmbly backend not ready in time" >&2
+              exit 1
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      containers:
+        - name: ${{ defaults.app_name }}-worker
+          image: ghcr.io/warmbly/warmbly/worker:v0.9.37@sha256:cab6d1b4a550301755e8d8d141ef346f49b3a8e866b02959c0e7ff6fba6091bb
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: APP_ENV
+              value: prod
+            - name: AWS_CONFIG_ENABLED
+              value: 'false'
+            - name: DEPLOYMENT_MODE
+              value: self_hosted
+            - name: EVENTBUS_PROVIDER
+              value: nats
+            - name: NATS_URL
+              value: nats://${{ defaults.app_name }}-nats:4222
+            - name: CODEC_PROVIDER
+              value: json
+            - name: REDIS_HOST
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: REDIS_PORT
+              value: '6379'
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+            - name: REDIS
+              value: redis://default:$(REDIS_PASSWORD)@$(REDIS_HOST):$(REDIS_PORT)/0
+            - name: KMS_PROVIDER
+              value: local
+            - name: KMS_LOCAL_MASTER_KEY
+              value: '${{ inputs.kms_local_master_key }}'
+            - name: CREDENTIALS_ENCRYPTION_KEY
+              value: '${{ inputs.credentials_encryption_key }}'
+            - name: MAIL_TLS_INSECURE
+              value: 'false'
+            - name: ENCRYPTED_KEYS_PROVIDER
+              value: http
+            - name: ENCRYPTED_KEYS_BACKEND_URL
+              value: http://${{ defaults.app_name }}-backend:8080
+            - name: ENCRYPTED_KEYS_WORKER_TOKEN
+              value: '${{ defaults.node_broker_token }}'
+            - name: WORKER_STATE_DIR
+              value: /data/state
+            - name: BLOB_PROVIDER
+              value: s3
+            - name: BLOB_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: S3_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: AWS_ENDPOINT_URL_S3
+              value: https://$(S3_EXTERNAL_ENDPOINT)
+            - name: AWS_REGION
+              value: us-east-1
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: TASKS_PROVIDER
+              value: local
+            - name: PUBSUB_ENABLED
+              value: 'false'
+            - name: BILLING_PROVIDER
+              value: none
+            - name: CAPTCHA_PROVIDER
+              value: none
+            - name: AUTH_SECRET
+              value: '${{ defaults.auth_secret }}'
+            - name: INTERNAL_API_TOKEN
+              value: '${{ defaults.internal_api_token }}'
+            - name: NODE_BROKER_TOKEN
+              value: '${{ defaults.node_broker_token }}'
+          volumeMounts:
+            - name: vn-datavn-state
+              mountPath: /data/state
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-datavn-state
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-tracking
+  annotations:
+    originImageName: ghcr.io/warmbly/warmbly/tracking:v0.9.37@sha256:6150c342f44991049204335f98ea058fdc51d6274425b818ec8575a110c5b3a6
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/warmbly/warmbly/blob/main/deploy/docker-compose.coolify.yml
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-tracking
+  labels:
+    app: ${{ defaults.app_name }}-tracking
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-tracking
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-tracking
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-tracking
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      initContainers:
+        - name: wait-for-backend
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              for i in $(seq 1 90); do
+                if wget -qO- http://${{ defaults.app_name }}-backend:8080/health >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "warmbly backend not ready in time" >&2
+              exit 1
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      containers:
+        - name: ${{ defaults.app_name }}-tracking
+          image: ghcr.io/warmbly/warmbly/tracking:v0.9.37@sha256:6150c342f44991049204335f98ea058fdc51d6274425b818ec8575a110c5b3a6
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: APP_ENV
+              value: prod
+            - name: AWS_CONFIG_ENABLED
+              value: 'false'
+            - name: TRACKING_HOST
+              value: 0.0.0.0
+            - name: TRACKING_PORT
+              value: '3000'
+            - name: EVENTBUS_PROVIDER
+              value: nats
+            - name: NATS_URL
+              value: nats://${{ defaults.app_name }}-nats:4222
+            - name: BACKEND_INTERNAL_URL
+              value: http://${{ defaults.app_name }}-backend:8080
+            - name: INTERNAL_API_TOKEN
+              value: '${{ defaults.internal_api_token }}'
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-forms
+  annotations:
+    originImageName: ghcr.io/warmbly/warmbly/forms:v0.9.37@sha256:387d4f0b82ce9dc92e3aada5fc67cc8da3dd75454cbcd84723881db19e88658e
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/warmbly/warmbly/blob/main/deploy/docker-compose.coolify.yml
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-forms
+  labels:
+    app: ${{ defaults.app_name }}-forms
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-forms
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-forms
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-forms
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      initContainers:
+        - name: wait-for-backend
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              for i in $(seq 1 90); do
+                if wget -qO- http://${{ defaults.app_name }}-backend:8080/health >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "warmbly backend not ready in time" >&2
+              exit 1
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      containers:
+        - name: ${{ defaults.app_name }}-forms
+          image: ghcr.io/warmbly/warmbly/forms:v0.9.37@sha256:387d4f0b82ce9dc92e3aada5fc67cc8da3dd75454cbcd84723881db19e88658e
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: APP_ENV
+              value: prod
+            - name: GIN_MODE
+              value: release
+            - name: FORMS_PORT
+              value: '8090'
+            - name: BACKEND_INTERNAL_URL
+              value: http://${{ defaults.app_name }}-backend:8080
+            - name: INTERNAL_API_TOKEN
+              value: '${{ defaults.internal_api_token }}'
+          ports:
+            - name: http
+              containerPort: 8090
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-realtime
+  annotations:
+    originImageName: ghcr.io/warmbly/warmbly/realtime:v0.9.37@sha256:d064079bfc50017471000a05a9a85598ed5077e64a346078d93a1a4a5d0164ce
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/warmbly/warmbly/blob/main/deploy/docker-compose.coolify.yml
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-realtime
+  labels:
+    app: ${{ defaults.app_name }}-realtime
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-realtime
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-realtime
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-realtime
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      initContainers:
+        - name: wait-for-backend
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              for i in $(seq 1 90); do
+                if wget -qO- http://${{ defaults.app_name }}-backend:8080/health >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "warmbly backend not ready in time" >&2
+              exit 1
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      containers:
+        - name: ${{ defaults.app_name }}-realtime
+          image: ghcr.io/warmbly/warmbly/realtime:v0.9.37@sha256:d064079bfc50017471000a05a9a85598ed5077e64a346078d93a1a4a5d0164ce
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: APP_ENV
+              value: prod
+            - name: PHX_HOST
+              value: ${{ defaults.app_host }}-ws.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: PORT
+              value: '4000'
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DATABASE_URL
+              value: postgres://$(PG_USER):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/warmbly?sslmode=disable
+            - name: DATABASE_SSL
+              value: 'false'
+            - name: REDIS_HOST
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: REDIS_PORT
+              value: '6379'
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+            - name: REDIS_URL
+              value: redis://default:$(REDIS_PASSWORD)@$(REDIS_HOST):$(REDIS_PORT)/0
+            - name: JWT_SECRET
+              value: '${{ defaults.auth_secret }}'
+            - name: SECRET_KEY_BASE
+              value: '${{ defaults.secret_key_base }}'
+            - name: PUBSUB_ENABLED
+              value: 'false'
+            - name: CHECK_ORIGIN_HOSTS
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }},https://${{ defaults.app_host }}-admin.${{ SEALOS_CLOUD_DOMAIN }}
+          ports:
+            - name: http
+              containerPort: 4000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 25Mi
+            limits:
+              cpu: 1
+              memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/warmbly/warmbly/web:v0.9.37@sha256:df760706149a144002037260fc204b2337e02f337f0909e0d922d9c16d326b8f
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/warmbly/warmbly/blob/main/deploy/docker-compose.coolify.yml
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/warmbly/warmbly/web:v0.9.37@sha256:df760706149a144002037260fc204b2337e02f337f0909e0d922d9c16d326b8f
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: WARMBLY_API_URL
+              value: https://${{ defaults.app_host }}-api.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: WARMBLY_APP_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: WEBSOCKET_URL
+              value: wss://${{ defaults.app_host }}-ws.${{ SEALOS_CLOUD_DOMAIN }}/socket/websocket
+          ports:
+            - name: http
+              containerPort: 80
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /config.js
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /config.js
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /config.js
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-admin
+  annotations:
+    originImageName: ghcr.io/warmbly/warmbly/admin:v0.9.37@sha256:6924588532c0466eda3ef74f481a28d2c19c76267793b4a1c1fea21cef738a3a
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/warmbly/warmbly/blob/main/deploy/docker-compose.coolify.yml
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-admin
+  labels:
+    app: ${{ defaults.app_name }}-admin
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-admin
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-admin
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-admin
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: ${{ defaults.app_name }}-admin
+          image: ghcr.io/warmbly/warmbly/admin:v0.9.37@sha256:6924588532c0466eda3ef74f481a28d2c19c76267793b4a1c1fea21cef738a3a
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: WARMBLY_API_URL
+              value: https://${{ defaults.app_host }}-api.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: WARMBLY_DASHBOARD_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: WARMBLY_ENV_LABEL
+              value: production
+          ports:
+            - name: http
+              containerPort: 80
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /config.js
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /config.js
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /config.js
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-nats
+  labels:
+    app: ${{ defaults.app_name }}-nats
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-nats
+spec:
+  type: ClusterIP
+  ports:
+    - name: client
+      port: 4222
+      targetPort: client
+      protocol: TCP
+    - name: monitor
+      port: 8222
+      targetPort: monitor
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-nats
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-backend
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-backend
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-tracking
+  labels:
+    app: ${{ defaults.app_name }}-tracking
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-tracking
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-tracking
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-forms
+  labels:
+    app: ${{ defaults.app_name }}-forms
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-forms
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8090
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-forms
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-realtime
+  labels:
+    app: ${{ defaults.app_name }}-realtime
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-realtime
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 4000
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-realtime
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-admin
+  labels:
+    app: ${{ defaults.app_name }}-admin
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-admin
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-admin
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-api
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}-api
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}-api.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-backend
+                port:
+                  number: 8080
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}-api.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-ws
+  labels:
+    app: ${{ defaults.app_name }}-realtime
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-realtime
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}-ws
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}-ws.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-realtime
+                port:
+                  number: 4000
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}-ws.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-admin
+  labels:
+    app: ${{ defaults.app_name }}-admin
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-admin
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}-admin
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}-admin.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-admin
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}-admin.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-t
+  labels:
+    app: ${{ defaults.app_name }}-tracking
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-tracking
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}-t
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}-t.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-tracking
+                port:
+                  number: 3000
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}-t.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}-forms
+  labels:
+    app: ${{ defaults.app_name }}-forms
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-forms
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}-forms
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}-forms.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}-forms
+                port:
+                  number: 8090
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}-forms.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/warmbly/logo.png
+  name: Warmbly
+  type: link
