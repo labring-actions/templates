@@ -1,0 +1,1406 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: openanalytics
+spec:
+  title: Open Analytics
+  url: https://getopen.so
+  gitRepo: https://github.com/OpenLabs-so/openanalytics
+  author: OpenLabs-so
+  description: Simple, privacy-friendly, open-source web analytics platform with ClickHouse, real-time streaming, and a lightweight tracker.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/openanalytics/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/openanalytics/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/openanalytics/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - monitor
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: openanalytics-${{ random(8) }}
+    app_host:
+      type: string
+      value: openanalytics-${{ random(8) }}
+    ch_ingest_pw:
+      type: string
+      value: ${{ random(32) }}
+    ch_read_pw:
+      type: string
+      value: ${{ random(32) }}
+    ch_maint_pw:
+      type: string
+      value: ${{ random(32) }}
+    ch_migrate_pw:
+      type: string
+      value: ${{ random(32) }}
+    auth_secret:
+      type: string
+      value: ${{ random(64) }}
+    trial_identity_secret:
+      type: string
+      value: ${{ random(64) }}
+    credential_source_secret:
+      type: string
+      value: ${{ random(64) }}
+    anon_identity_secret:
+      type: string
+      value: ${{ random(64) }}
+  inputs:
+    enable_s3_storage:
+      description: Provision a private Sealos object storage bucket for data import and export. Disable to run core analytics without object storage.
+      type: boolean
+      required: false
+      default: 'false'
+  i18n:
+    zh:
+      description: 简洁、注重隐私的开源网站分析平台，基于 ClickHouse 与实时流提供轻量追踪与看板。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/openanalytics/README_zh.md
+      inputs:
+        enable_s3_storage:
+          description: 开通私有 Sealos 对象存储桶用于数据导入与导出。关闭后仅运行核心统计功能。
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+${{ else() }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-storage-mode
+  labels:
+    app: ${{ defaults.app_name }}-storage-mode
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-storage-mode
+data:
+  storage_mode: disabled
+${{ endif() }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    kb.io/database: postgresql-16.4.0
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  terminationPolicy: Delete
+  componentSpecs:
+    - name: postgresql
+      componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      replicas: 1
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-redis
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-redis
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    kb.io/database: redis-7.2.7
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/version: 7.2.7
+    clusterdefinition.kubeblocks.io/name: redis
+    clusterversion.kubeblocks.io/name: redis-7.2.7
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+    topologyKeys:
+      - kubernetes.io/hostname
+  clusterDefinitionRef: redis
+  componentSpecs:
+    - componentDef: redis-7
+      name: redis
+      replicas: 1
+      enabledLogs:
+        - running
+      env:
+        - name: CUSTOM_SENTINEL_MASTER_NAME
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      serviceVersion: 7.2.7
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+    - componentDef: redis-sentinel-7
+      name: redis-sentinel
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      serviceVersion: 7.2.7
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+  terminationPolicy: Delete
+  topology: replication
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-optvn-oavn-startvn-sh: |
+    #!/bin/sh
+    set -eu
+    ip=$(node -e "require('dns').lookup(process.env.OA_REDIS_HOST,(e,a)=>{if(e){console.error(e);process.exit(1)}console.log(a)})")
+    export REALTIME_CACHE_REDIS_URL="redis://:${OA_REDIS_PASSWORD}@${ip}:6379/1"
+    if [ "${OA_ENABLE_QUEUE:-0}" = "1" ]; then
+      export EVENT_STREAM_REDIS_URL="redis://:${OA_REDIS_PASSWORD}@${ip}:6379/0"
+    fi
+    exec node "$APP_MAIN"
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+  labels:
+    app: ${{ defaults.app_name }}-pg-init
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-init
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-pg-init
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      containers:
+        - name: pg-init
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PGPASSWORD
+              value: $(PG_PASSWORD)
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              until pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1; do
+                sleep 2
+              done
+              if ! psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='openanalytics'" | grep -q 1; then
+                psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE "openanalytics";'
+              fi
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-clickhouse
+  annotations:
+    originImageName: ghcr.io/openlabs-so/openanalytics/clickhouse:v0.8.0@sha256:5e89e7b5403c7c521e446d929ede70824b907004a2ea9325c2dce3ff5ff38ccc
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-clickhouse
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-clickhouse
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-clickhouse
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-clickhouse
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-clickhouse
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: ${{ defaults.app_name }}-clickhouse
+          image: ghcr.io/openlabs-so/openanalytics/clickhouse:v0.8.0@sha256:5e89e7b5403c7c521e446d929ede70824b907004a2ea9325c2dce3ff5ff38ccc
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: CLICKHOUSE_INGEST_PASSWORD
+              value: ${{ defaults.ch_ingest_pw }}
+            - name: CLICKHOUSE_READ_PASSWORD
+              value: ${{ defaults.ch_read_pw }}
+            - name: CLICKHOUSE_MAINTENANCE_PASSWORD
+              value: ${{ defaults.ch_maint_pw }}
+            - name: CLICKHOUSE_MIGRATION_PASSWORD
+              value: ${{ defaults.ch_migrate_pw }}
+          ports:
+            - name: http
+              containerPort: 8123
+              protocol: TCP
+            - name: tcp
+              containerPort: 9000
+              protocol: TCP
+          startupProbe:
+            exec:
+              command:
+                - clickhouse-client
+                - --query
+                - SELECT 1
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            exec:
+              command:
+                - clickhouse-client
+                - --query
+                - SELECT 1
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - clickhouse-client
+                - --query
+                - SELECT 1
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 102Mi
+            limits:
+              cpu: '1'
+              memory: 1024Mi
+          volumeMounts:
+            - name: vn-varvn-libvn-clickhouse
+              mountPath: /var/lib/clickhouse
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-varvn-libvn-clickhouse
+        annotations:
+          path: /var/lib/clickhouse
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}-clickhouse
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-clickhouse
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-clickhouse
+  labels:
+    app: ${{ defaults.app_name }}-clickhouse
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-clickhouse
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8123
+      targetPort: http
+      protocol: TCP
+    - name: tcp
+      port: 9000
+      targetPort: tcp
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-clickhouse
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/openlabs-so/openanalytics/web:v0.8.0@sha256:ff88f61994181a97c9d77424c638aa65bf12c636762d88c7caa51b5e9135f0f2
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/OpenLabs-so/openanalytics/blob/v0.8.0/infra/selfhost/docker-compose.coolify.yml
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      initContainers:
+        - name: keygen
+          image: public.ecr.aws/docker/library/alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -ec
+            - |
+              mkdir -p /oa-keys/api /oa-keys/gateway /oa-keys/realtime /oa-keys/keyring
+              if [ ! -f /oa-keys/api/query.private.pem ] || [ ! -f /oa-keys/api/realtime.private.pem ] || [ ! -f /oa-keys/keyring/credential-keyring.json ]; then
+                apk add --no-cache openssl >/dev/null
+              fi
+              for entry in "query gateway" "realtime realtime"; do
+                set -- $entry
+                pair=$1
+                dest=$2
+                if [ ! -f "/oa-keys/api/$pair.private.pem" ]; then
+                  openssl genpkey -algorithm ed25519 -out "/oa-keys/api/$pair.private.pem"
+                fi
+                if [ ! -f "/oa-keys/$dest/$pair.public.pem" ]; then
+                  openssl pkey -in "/oa-keys/api/$pair.private.pem" -pubout -out "/oa-keys/$dest/$pair.public.pem"
+                fi
+              done
+              if [ ! -f /oa-keys/keyring/credential-keyring.json ]; then
+                printf '{"active":"k1","keys":{"k1":"%s"}}' "$(openssl rand -base64 32)" > /oa-keys/keyring/credential-keyring.json
+              fi
+              chown -R 1000:1000 /oa-keys
+              chmod 700 /oa-keys/api /oa-keys/gateway /oa-keys/realtime /oa-keys/keyring
+              chmod 400 /oa-keys/api/*.pem /oa-keys/keyring/credential-keyring.json
+              chmod 444 /oa-keys/gateway/*.pem /oa-keys/realtime/*.pem
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-oavn-keys
+              mountPath: /oa-keys
+        - name: geoip
+          image: public.ecr.aws/docker/library/alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -ec
+            - |
+              if [ -f /geoip/dbip-city-lite.mmdb ]; then
+                echo "geoip: database present"
+                exit 0
+              fi
+              apk add --no-cache curl >/dev/null
+              y=$(date -u +%Y)
+              m=$(date -u +%m | sed 's/^0*//')
+              pm=$((m - 1))
+              py=$y
+              if [ "$pm" -le 0 ]; then pm=12; py=$((y - 1)); fi
+              prev=$(printf '%04d-%02d' "$py" "$pm")
+              fetched=""
+              for month in "$(date -u +%Y-%m)" "$prev"; do
+                if curl -fsSL --retry 2 --max-time 180 -o /tmp/dbip.gz "https://download.db-ip.com/free/dbip-city-lite-$month.mmdb.gz"; then
+                  fetched="$month"
+                  break
+                fi
+              done
+              if [ -z "$fetched" ]; then
+                echo "geoip: download failed" >&2
+                exit 1
+              fi
+              gzip -dc /tmp/dbip.gz > /tmp/dbip.mmdb
+              if ! tail -c 200000 /tmp/dbip.mmdb | strings | grep -q 'MaxMind.com'; then
+                echo "geoip: invalid database" >&2
+                exit 1
+              fi
+              mv /tmp/dbip.mmdb /geoip/dbip-city-lite.mmdb
+              chown 1000:1000 /geoip/dbip-city-lite.mmdb
+              chmod 444 /geoip/dbip-city-lite.mmdb
+              echo "geoip: downloaded $fetched"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-geoip
+              mountPath: /geoip
+        - name: migrate
+          image: ghcr.io/openlabs-so/openanalytics/migrate:v0.8.0@sha256:f9f81b4d1fc3d8f1a272ccc9b7d10eebdcc5c8250af709bd1cb1d72cb7dfa9a1
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -ec
+            - |
+              attempt=0
+              until node packages/postgres/dist/cli.js; do
+                attempt=$((attempt + 1))
+                if [ "$attempt" -ge 60 ]; then
+                  echo "oa-migrate: postgres migration timed out" >&2
+                  exit 1
+                fi
+                sleep 3
+              done
+              attempt=0
+              until node -e "fetch(process.env.CLICKHOUSE_URL+'/ping').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; do
+                attempt=$((attempt + 1))
+                if [ "$attempt" -ge 60 ]; then
+                  echo "oa-migrate: clickhouse readiness timed out" >&2
+                  exit 1
+                fi
+                sleep 3
+              done
+              node packages/clickhouse/dist/cli.js
+              node packages/clickhouse/dist/cli.js backfill-15m --if-needed || echo 'oa-migrate: backfill-15m skipped' >&2
+              node packages/clickhouse/dist/cli.js backfill-15m --sessions --if-needed || echo 'oa-migrate: backfill-15m --sessions skipped' >&2
+              node apps/worker/dist/revenue/seed-15m-reroll.js --if-needed || echo 'oa-migrate: seed-15m-reroll skipped' >&2
+          env:
+            - name: ENVIRONMENT
+              value: production
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: POSTGRES_MIGRATION_URL
+              value: postgres://$(PG_USER):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/openanalytics
+            - name: CLICKHOUSE_URL
+              value: http://${{ defaults.app_name }}-clickhouse:8123
+            - name: CLICKHOUSE_DATABASE
+              value: analytics
+            - name: CLICKHOUSE_MIGRATION_USER
+              value: oa_migration
+            - name: CLICKHOUSE_MIGRATION_PASSWORD
+              value: ${{ defaults.ch_migrate_pw }}
+          resources:
+            requests:
+              cpu: 50m
+              memory: 51Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/openlabs-so/openanalytics/web:v0.8.0@sha256:ff88f61994181a97c9d77424c638aa65bf12c636762d88c7caa51b5e9135f0f2
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: '3000'
+            - name: NEXT_PUBLIC_API_URL
+              value: https://${{ defaults.app_host }}-api.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: NEXT_PUBLIC_REALTIME_URL
+              value: https://${{ defaults.app_host }}-rt.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: NEXT_PUBLIC_COLLECTOR_URL
+              value: https://${{ defaults.app_host }}-c.${{ SEALOS_CLOUD_DOMAIN }}
+          ports:
+            - name: web
+              containerPort: 3000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /login
+              port: 3000
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /login
+              port: 3000
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /login
+              port: 3000
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 25Mi
+            limits:
+              cpu: '1'
+              memory: 256Mi
+        - name: gateway
+          image: ghcr.io/openlabs-so/openanalytics/query-gateway:v0.8.0@sha256:204aab1f98ae800f83299ab2a84dce3463783e9c68242c6e61bafa5960e2f4bb
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - exec sh /opt/oa/start.sh
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: ENVIRONMENT
+              value: production
+            - name: LOG_LEVEL
+              value: info
+            - name: PORT
+              value: '8081'
+            - name: CLICKHOUSE_URL
+              value: http://${{ defaults.app_name }}-clickhouse:8123
+            - name: CLICKHOUSE_DB
+              value: analytics
+            - name: CLICKHOUSE_READ_USER
+              value: oa_read
+            - name: CLICKHOUSE_READ_PASSWORD
+              value: ${{ defaults.ch_read_pw }}
+            - name: OA_REDIS_HOST
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: OA_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+            - name: QUERY_SIGNING_KEY_ID
+              value: oa-selfhost-1
+            - name: QUERY_SIGNING_PUBLIC_KEY_FILE
+              value: /keys/query.public.pem
+          startupProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:8081/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:8081/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:8081/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 25Mi
+            limits:
+              cpu: '1'
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-oavn-keys
+              mountPath: /keys
+              subPath: gateway
+              readOnly: true
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/oa/start.sh
+              subPath: vn-optvn-oavn-startvn-sh
+              readOnly: true
+        - name: api
+          image: ghcr.io/openlabs-so/openanalytics/api:v0.8.0@sha256:dba94e6f589b59f3b87f18625e1cb21ca582f8cb92dc5b993d6e3e5db60faa17
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - exec sh /opt/oa/start.sh
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: ENVIRONMENT
+              value: production
+            - name: LOG_LEVEL
+              value: info
+            - name: PORT
+              value: '8082'
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DATABASE_URL
+              value: postgres://$(PG_USER):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/openanalytics
+            - name: OA_REDIS_HOST
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: OA_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+            - name: QUERY_GATEWAY_URL
+              value: http://127.0.0.1:8081
+            - name: AUTH_BASE_URL
+              value: https://${{ defaults.app_host }}-api.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: APP_BASE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: COLLECTOR_BASE_URL
+              value: https://${{ defaults.app_host }}-c.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: AUTH_TRUSTED_ORIGINS
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: PRODUCT_NAME
+              value: Open Analytics
+            - name: AUTH_SECRET
+              value: ${{ defaults.auth_secret }}
+            - name: TRIAL_IDENTITY_SECRET
+              value: ${{ defaults.trial_identity_secret }}
+            - name: CREDENTIAL_SOURCE_SECRET
+              value: ${{ defaults.credential_source_secret }}
+            - name: OA_CREDENTIAL_KEYRING_FILE
+              value: /keyring/credential-keyring.json
+            - name: QUERY_SIGNING_KEY_ID
+              value: oa-selfhost-1
+            - name: AUTH_PASSWORD_SIGNIN
+              value: enabled
+            - name: QUERY_SIGNING_PRIVATE_KEY_FILE
+              value: /keys/query.private.pem
+            - name: REALTIME_TOKEN_SIGNING_KEY_FILE
+              value: /keys/realtime.private.pem
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: OBJECT_STORAGE_ENDPOINT
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: OBJECT_STORAGE_REGION
+              value: us-east-1
+            - name: OBJECT_STORAGE_BUCKET
+              value: $(S3_BUCKET)
+            - name: OBJECT_STORAGE_ACCESS_KEY_ID
+              value: $(S3_ACCESS_KEY_ID)
+            - name: OBJECT_STORAGE_SECRET_ACCESS_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            ${{ else() }}
+            - name: OA_OBJECT_STORAGE_MODE
+              value: disabled
+            ${{ endif() }}
+          ports:
+            - name: api
+              containerPort: 8082
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8082
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8082
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8082
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 25Mi
+            limits:
+              cpu: '1'
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-oavn-keys
+              mountPath: /oa-keys
+              readOnly: true
+            - name: vn-oavn-keys
+              mountPath: /keys
+              subPath: api
+              readOnly: true
+            - name: vn-oavn-keys
+              mountPath: /keyring
+              subPath: keyring
+              readOnly: true
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/oa/start.sh
+              subPath: vn-optvn-oavn-startvn-sh
+              readOnly: true
+        - name: collector
+          image: ghcr.io/openlabs-so/openanalytics/collector:v0.8.0@sha256:bc669488aa34918f1c11915fa20e8afb8aa599f71ae7640156750bf70ed3cac6
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - exec sh /opt/oa/start.sh
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: ENVIRONMENT
+              value: production
+            - name: LOG_LEVEL
+              value: info
+            - name: PORT
+              value: '8083'
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DATABASE_URL
+              value: postgres://$(PG_USER):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/openanalytics
+            - name: OA_ENABLE_QUEUE
+              value: '1'
+            - name: OA_REDIS_HOST
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: OA_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+            - name: ANONYMOUS_IDENTITY_SECRET
+              value: ${{ defaults.anon_identity_secret }}
+            - name: ANONYMOUS_IDENTITY_KEY_VERSION
+              value: '1'
+            - name: GEOIP_DB_PATH
+              value: /geoip/dbip-city-lite.mmdb
+          ports:
+            - name: collector
+              containerPort: 8083
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8083
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8083
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8083
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 51Mi
+            limits:
+              cpu: '1'
+              memory: 512Mi
+          volumeMounts:
+            - name: vn-geoip
+              mountPath: /geoip
+              readOnly: true
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/oa/start.sh
+              subPath: vn-optvn-oavn-startvn-sh
+              readOnly: true
+        - name: realtime
+          image: ghcr.io/openlabs-so/openanalytics/realtime:v0.8.0@sha256:304e04a3423dd62f1c96ed7067aefc09069dc4528bd8868dc37865cacc80681a
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - exec sh /opt/oa/start.sh
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: ENVIRONMENT
+              value: production
+            - name: LOG_LEVEL
+              value: info
+            - name: PORT
+              value: '8084'
+            - name: OA_REDIS_HOST
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: OA_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+            - name: REALTIME_TOKEN_VERIFY_KEY_FILE
+              value: /keys/realtime.public.pem
+          ports:
+            - name: realtime
+              containerPort: 8084
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8084
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8084
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8084
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 25Mi
+            limits:
+              cpu: '1'
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-oavn-keys
+              mountPath: /keys
+              subPath: realtime
+              readOnly: true
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/oa/start.sh
+              subPath: vn-optvn-oavn-startvn-sh
+              readOnly: true
+        - name: worker
+          image: ghcr.io/openlabs-so/openanalytics/worker:v0.8.0@sha256:039beb9ac4c8b95e346df977fd02d60d6a492646c4d7dbef94cf568938f8474d
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - exec sh /opt/oa/start.sh
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: ENVIRONMENT
+              value: production
+            - name: LOG_LEVEL
+              value: info
+            - name: PORT
+              value: '8085'
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: DATABASE_URL
+              value: postgres://$(PG_USER):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/openanalytics
+            - name: OA_ENABLE_QUEUE
+              value: '1'
+            - name: OA_REDIS_HOST
+              value: ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: OA_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+            - name: CLICKHOUSE_URL
+              value: http://${{ defaults.app_name }}-clickhouse:8123
+            - name: CLICKHOUSE_DB
+              value: analytics
+            - name: CLICKHOUSE_INGEST_USER
+              value: oa_ingest
+            - name: CLICKHOUSE_INGEST_PASSWORD
+              value: ${{ defaults.ch_ingest_pw }}
+            - name: CLICKHOUSE_MAINTENANCE_USER
+              value: oa_maintenance
+            - name: CLICKHOUSE_MAINTENANCE_PASSWORD
+              value: ${{ defaults.ch_maint_pw }}
+            - name: ANONYMOUS_IDENTITY_SECRET
+              value: ${{ defaults.anon_identity_secret }}
+            - name: ANONYMOUS_IDENTITY_KEY_VERSION
+              value: '1'
+            - name: OA_CREDENTIAL_KEYRING_FILE
+              value: /keyring/credential-keyring.json
+            - name: PRODUCT_NAME
+              value: Open Analytics
+            - name: EMAIL_FROM
+              value: Open Analytics <analytics@analytics.example>
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: OBJECT_STORAGE_ENDPOINT
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: OBJECT_STORAGE_REGION
+              value: us-east-1
+            - name: OBJECT_STORAGE_BUCKET
+              value: $(S3_BUCKET)
+            - name: OBJECT_STORAGE_ACCESS_KEY_ID
+              value: $(S3_ACCESS_KEY_ID)
+            - name: OBJECT_STORAGE_SECRET_ACCESS_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            ${{ else() }}
+            - name: OA_OBJECT_STORAGE_MODE
+              value: disabled
+            ${{ endif() }}
+          startupProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:8085/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:8085/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:8085/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 51Mi
+            limits:
+              cpu: '1'
+              memory: 512Mi
+          volumeMounts:
+            - name: vn-oavn-keys
+              mountPath: /keyring
+              subPath: keyring
+              readOnly: true
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/oa/start.sh
+              subPath: vn-optvn-oavn-startvn-sh
+              readOnly: true
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-oavn-keys
+        annotations:
+          path: /oa-keys
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+    - metadata:
+        name: vn-geoip
+        annotations:
+          path: /geoip
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: web
+      port: 3000
+      targetPort: web
+      protocol: TCP
+    - name: api
+      port: 8082
+      targetPort: api
+      protocol: TCP
+    - name: collector
+      port: 8083
+      targetPort: collector
+      protocol: TCP
+    - name: realtime
+      port: 8084
+      targetPort: realtime
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 3000
+    - host: ${{ defaults.app_host }}-api.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8082
+    - host: ${{ defaults.app_host }}-c.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8083
+    - host: ${{ defaults.app_host }}-rt.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8084
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+        - ${{ defaults.app_host }}-api.${{ SEALOS_CLOUD_DOMAIN }}
+        - ${{ defaults.app_host }}-c.${{ SEALOS_CLOUD_DOMAIN }}
+        - ${{ defaults.app_host }}-rt.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/openanalytics/logo.png
+  name: Open Analytics
+  type: link
