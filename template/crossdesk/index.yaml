@@ -1,0 +1,774 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: crossdesk
+spec:
+  title: CrossDesk Server
+  url: https://www.crossdesk.cn/
+  gitRepo: https://github.com/kunkundi/crossdesk-server
+  author: Sealos
+  description: Self-hosted CrossDesk signaling and TURN relay server with SQLite persistence and a web admin dashboard.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/crossdesk/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/crossdesk/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/crossdesk/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: crossdesk-${{ random(8) }}
+    app_host:
+      type: string
+      value: crossdesk-${{ random(8) }}
+  inputs:
+    admin_username:
+      description: Administrator username for the CrossDesk web dashboard. Both administrator fields are required to enable /admin.
+      type: string
+      default: admin
+      required: true
+    admin_password:
+      description: Administrator password for the CrossDesk web dashboard. Use a unique password with at least 12 characters.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 自托管 CrossDesk 信令与 TURN 中继服务，使用 SQLite 持久化，并提供 Web 管理后台。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/crossdesk/README_zh.md
+      inputs:
+        admin_username:
+          description: CrossDesk Web 管理后台的管理员用户名。必须同时填写用户名和密码才能启用 /admin。
+        admin_password:
+          description: CrossDesk Web 管理后台的管理员密码。请使用至少 12 个字符的唯一密码。
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+rules:
+  - apiGroups:
+      - ''
+    resources:
+      - services
+      - pods
+    resourceNames:
+      - ${{ defaults.app_name }}
+      - ${{ defaults.app_name }}-0
+    verbs:
+      - get
+      - delete
+      - patch
+  - apiGroups:
+      - apps
+    resources:
+      - statefulsets
+    resourceNames:
+      - ${{ defaults.app_name }}
+    verbs:
+      - get
+      - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-etcvn-crossdeskvn-initvn-secretsvn-sh: |
+    #!/bin/sh
+    set -eu
+    data_dir=/var/lib/crossdesk
+    secret_dir="$data_dir/secrets"
+    cert_dir="$data_dir/certs"
+    mkdir -p "$secret_dir" "$cert_dir" "$data_dir/db" "$data_dir/logs" "$data_dir/coturn"
+
+    write_secret() {
+      path="$1"
+      if [ -s "$path" ] && grep -Eq '^[0-9a-f]{64}$' "$path"; then
+        return
+      fi
+      umask 077
+      tmp="$path.tmp"
+      openssl rand -hex 32 > "$tmp"
+      grep -Eq '^[0-9a-f]{64}$' "$tmp"
+      mv "$tmp" "$path"
+    }
+
+    write_secret "$secret_dir/coturn_auth_secret"
+    write_secret "$secret_dir/coturn_nonce_secret"
+
+    if [ ! -s "$cert_dir/api.crossdesk.cn.key" ] || [ ! -s "$cert_dir/api.crossdesk.cn_bundle.crt" ]; then
+      bash /docker/generate_certs.sh 127.0.0.1 "$cert_dir"
+    fi
+    chmod 600 "$cert_dir/api.crossdesk.cn.key"
+    chown -R 65534:65534 "$secret_dir" "$cert_dir" "$data_dir/coturn"
+  vn-etcvn-crossdeskvn-startvn-servervn-sh: |
+    #!/bin/sh
+    set -eu
+    data_dir=/var/lib/crossdesk
+    if [ "${COTURN_PORT:-0}" = "0" ]; then
+      count=0
+      while [ "${COTURN_PORT:-0}" = "0" ]; do
+        count=$((count + 2))
+        if [ "$count" -ge 300 ]; then
+          echo "Timed out waiting for the TURN network allocation"
+          exit 1
+        fi
+        sleep 2
+      done
+    fi
+    COTURN_AUTH_SECRET=$(cat "$data_dir/secrets/coturn_auth_secret")
+    COTURN_STATELESS_NONCE_SECRET=$(cat "$data_dir/secrets/coturn_nonce_secret")
+    export COTURN_AUTH_SECRET COTURN_STATELESS_NONCE_SECRET
+    exec /start.sh
+  vn-etcvn-crossdeskvn-healthvn-checkvn-sh: |
+    #!/bin/sh
+    set -eu
+    printf 'GET /stats HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' |
+      openssl s_client -quiet -connect 127.0.0.1:9099 -servername api.crossdesk.cn 2>/dev/null |
+      grep -q '"server_version":"v1.1.43"'
+  vn-etcvn-crossdeskvn-startvn-coturnvn-sh: |
+    #!/bin/sh
+    set -eu
+    data_dir=/var/lib/crossdesk
+    if [ "${TURN_MIN_PORT:-0}" = "0" ]; then
+      count=0
+      while [ "${TURN_MIN_PORT:-0}" = "0" ]; do
+        count=$((count + 2))
+        if [ "$count" -ge 300 ]; then
+          echo "Timed out waiting for the TURN network allocation"
+          exit 1
+        fi
+        sleep 2
+      done
+    fi
+    public_host="tcp.${{ SEALOS_CLOUD_DOMAIN }}"
+    PUBLIC_IP=$(getent ahostsv4 "$public_host" | awk 'NR == 1 { print $1 }')
+    if [ -z "$PUBLIC_IP" ]; then
+      echo "Unable to resolve $public_host"
+      exit 1
+    fi
+    COTURN_AUTH_SECRET=$(cat "$data_dir/secrets/coturn_auth_secret")
+    COTURN_STATELESS_NONCE_SECRET=$(cat "$data_dir/secrets/coturn_nonce_secret")
+    export COTURN_AUTH_SECRET COTURN_STATELESS_NONCE_SECRET
+    exec turnserver -n \
+      --listening-port=3478 \
+      --listening-ip=0.0.0.0 \
+      --relay-ip="$POD_IP" \
+      --external-ip="$PUBLIC_IP/$POD_IP" \
+      --min-port="$TURN_MIN_PORT" \
+      --max-port="$TURN_MAX_PORT" \
+      --fingerprint \
+      --use-auth-secret \
+      --dtls \
+      --static-auth-secret="$COTURN_AUTH_SECRET" \
+      --realm=crossdesk \
+      --stateless-nonce-secret="$COTURN_STATELESS_NONCE_SECRET" \
+      --cert="$data_dir/certs/api.crossdesk.cn_bundle.crt" \
+      --pkey="$data_dir/certs/api.crossdesk.cn.key" \
+      --log-file="$data_dir/coturn/turn.log" \
+      --no-stdout-log \
+      --log-min-level=warning \
+      --new-log-timestamp \
+      --cli=false \
+      --no-multicast-peers \
+      --denied-peer-ip=10.0.0.0-10.255.255.255 \
+      --denied-peer-ip=172.16.0.0-172.31.255.255 \
+      --denied-peer-ip=192.168.0.0-192.168.255.255 \
+      --denied-peer-ip=169.254.0.0-169.254.255.255 \
+      --denied-peer-ip=100.100.100.200
+  vn-etcvn-crossdeskvn-allocatevn-networkvn-sh: |
+    #!/bin/sh
+    set -eu
+    namespace="${SEALOS_NAMESPACE}"
+    app="${APP_NAME}"
+    relay_pool_size=2
+    first_node_port=30000
+    last_node_port=50000
+    total_node_ports=$((relay_pool_size + 2))
+    max_base=$((last_node_port - total_node_ports + 1))
+    max_attempts=200
+
+    count=0
+    until kubectl get service "$app" -n "$namespace" >/dev/null 2>&1; do
+      count=$((count + 1))
+      [ "$count" -ge 60 ] && exit 1
+      sleep 2
+    done
+    until kubectl get statefulset "$app" -n "$namespace" >/dev/null 2>&1; do
+      count=$((count + 1))
+      [ "$count" -ge 60 ] && exit 1
+      sleep 2
+    done
+
+    create_ports() {
+      allocation_base="$1"
+      index=0
+      while [ "$index" -lt "$relay_pool_size" ]; do
+        port=$((allocation_base + index))
+        printf '{"name":"relay-%s","protocol":"UDP","port":%s,"targetPort":%s,"nodePort":%s}' "$index" "$port" "$port" "$port"
+        index=$((index + 1))
+        [ "$index" -lt "$relay_pool_size" ] && printf ','
+      done
+      turn=$((allocation_base + relay_pool_size))
+      signal=$((allocation_base + relay_pool_size + 1))
+      printf ',{"name":"turn-tcp","protocol":"TCP","port":3478,"targetPort":3478,"nodePort":%s}' "$turn"
+      printf ',{"name":"turn-udp","protocol":"UDP","port":3478,"targetPort":3478,"nodePort":%s}' "$turn"
+      printf ',{"name":"signal","protocol":"TCP","port":9099,"targetPort":9099,"nodePort":%s}' "$signal"
+    }
+
+    valid_allocation() {
+      allocation_base="$1"
+      case "$allocation_base" in
+        ''|*[!0-9]*) return 1 ;;
+      esac
+      turn=$((allocation_base + relay_pool_size))
+      signal=$((turn + 1))
+      [ "$signal" -le "$last_node_port" ] || return 1
+      kubectl get service "$app" -n "$namespace" \
+        -o jsonpath='{range .spec.ports[*]}{.name}{"|"}{.protocol}{"|"}{.port}{"|"}{.targetPort}{"|"}{.nodePort}{"\n"}{end}' \
+        >/tmp/crossdesk-service-ports.txt || return 1
+      port_count=$(wc -l </tmp/crossdesk-service-ports.txt | tr -d ' ')
+      [ "$port_count" -eq $((relay_pool_size + 3)) ] || return 1
+      index=0
+      while IFS='|' read -r name protocol port target_port node_port; do
+        if [ "$index" -lt "$relay_pool_size" ]; then
+          expected_port=$((allocation_base + index))
+          [ "$name" = "relay-$index" ] || return 1
+          [ "$protocol" = "UDP" ] || return 1
+          [ "$port" = "$expected_port" ] || return 1
+          [ "$target_port" = "$expected_port" ] || return 1
+          [ "$node_port" = "$expected_port" ] || return 1
+        elif [ "$index" -eq "$relay_pool_size" ]; then
+          [ "$name" = "turn-tcp" ] || return 1
+          [ "$protocol" = "TCP" ] || return 1
+          [ "$port" = "3478" ] || return 1
+          [ "$target_port" = "3478" ] || return 1
+          [ "$node_port" = "$turn" ] || return 1
+        elif [ "$index" -eq $((relay_pool_size + 1)) ]; then
+          [ "$name" = "turn-udp" ] || return 1
+          [ "$protocol" = "UDP" ] || return 1
+          [ "$port" = "3478" ] || return 1
+          [ "$target_port" = "3478" ] || return 1
+          [ "$node_port" = "$turn" ] || return 1
+        elif [ "$index" -eq $((relay_pool_size + 2)) ]; then
+          [ "$name" = "signal" ] || return 1
+          [ "$protocol" = "TCP" ] || return 1
+          [ "$port" = "9099" ] || return 1
+          [ "$target_port" = "9099" ] || return 1
+          [ "$node_port" = "$signal" ] || return 1
+        else
+          return 1
+        fi
+        index=$((index + 1))
+      done </tmp/crossdesk-service-ports.txt
+      [ "$index" -eq $((relay_pool_size + 3)) ]
+    }
+
+    validate_candidate() {
+      retry=0
+      while [ "$retry" -lt 5 ]; do
+        if valid_allocation "$1"; then
+          return 0
+        fi
+        retry=$((retry + 1))
+        sleep 1
+      done
+      return 1
+    }
+
+    base=""
+    service_type=$(kubectl get service "$app" -n "$namespace" -o jsonpath='{.spec.type}')
+    if [ "$service_type" = "NodePort" ]; then
+      existing_base=$(kubectl get service "$app" -n "$namespace" -o jsonpath='{.spec.ports[?(@.name=="relay-0")].nodePort}')
+      if [ -n "$existing_base" ] && valid_allocation "$existing_base"; then
+        base="$existing_base"
+        echo "Reusing allocated NodePort range starting at $base" >&2
+      fi
+    fi
+
+    if [ -z "$base" ]; then
+      attempt=0
+      candidate="$first_node_port"
+      while [ "$attempt" -lt "$max_attempts" ]; do
+        ports=$(create_ports "$candidate")
+        if kubectl patch service "$app" -n "$namespace" --type=merge \
+          -p "{\"spec\":{\"type\":\"NodePort\",\"ports\":[$ports]}}" >/tmp/service-patch.log 2>&1; then
+          if validate_candidate "$candidate"; then
+            base="$candidate"
+            break
+          fi
+          echo "Service patch succeeded but the allocated ports failed validation" >&2
+          exit 1
+        else
+          cat /tmp/service-patch.log >&2 || true
+          if grep -q 'exceeded quota' /tmp/service-patch.log; then
+            echo "The namespace NodePort quota is too small for $total_node_ports ports" >&2
+            exit 1
+          fi
+          conflict=$(sed -n 's/.*Invalid value: \([0-9][0-9]*\): provided port is already allocated.*/\1/p' /tmp/service-patch.log | head -n 1)
+          if [ -n "$conflict" ]; then
+            candidate=$((conflict + 1))
+          else
+            candidate=$((candidate + 1))
+          fi
+        fi
+        attempt=$((attempt + 1))
+        if [ "$candidate" -gt "$max_base" ]; then
+          echo "No free NodePort range remains in ${first_node_port}-${last_node_port}" >&2
+          exit 1
+        fi
+        echo "NodePort allocation attempt $attempt/$max_attempts failed; retrying" >&2
+        sleep 1
+      done
+    fi
+    if [ -z "$base" ]; then
+      echo "Unable to allocate $total_node_ports consecutive NodePorts after $max_attempts attempts" >&2
+      exit 1
+    fi
+
+    turn=$((base + relay_pool_size))
+    cat >/tmp/network-patch.json <<EOF
+    {
+      "spec": {
+        "template": {
+          "metadata": {
+            "annotations": {
+              "crossdesk.io/turn-network": "$base"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "$app",
+                "env": [
+                  {"name": "COTURN_PORT", "value": "$turn"}
+                ]
+              },
+              {
+                "name": "coturn",
+                "env": [
+                  {"name": "TURN_MIN_PORT", "value": "$base"},
+                  {"name": "TURN_MAX_PORT", "value": "$((base + relay_pool_size - 1))"},
+                  {"name": "TURN_LISTEN_PORT", "value": "$turn"}
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+    EOF
+    kubectl patch statefulset "$app" -n "$namespace" --type=strategic -p "$(cat /tmp/network-patch.json)"
+    main_turn=$(kubectl get statefulset "$app" -n "$namespace" -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="COTURN_PORT")].value}')
+    turn_min=$(kubectl get statefulset "$app" -n "$namespace" -o jsonpath='{.spec.template.spec.containers[1].env[?(@.name=="TURN_MIN_PORT")].value}')
+    turn_max=$(kubectl get statefulset "$app" -n "$namespace" -o jsonpath='{.spec.template.spec.containers[1].env[?(@.name=="TURN_MAX_PORT")].value}')
+    turn_listen=$(kubectl get statefulset "$app" -n "$namespace" -o jsonpath='{.spec.template.spec.containers[1].env[?(@.name=="TURN_LISTEN_PORT")].value}')
+    if [ "$main_turn" != "$turn" ] || [ "$turn_min" != "$base" ] || \
+      [ "$turn_max" != "$((base + relay_pool_size - 1))" ] || [ "$turn_listen" != "$turn" ]; then
+      echo "StatefulSet environment does not match the allocated NodePort range" >&2
+      exit 1
+    fi
+    kubectl delete pod "${app}-0" -n "$namespace" --ignore-not-found --wait=false
+    echo "CrossDesk network allocation: relay=$base-$((base + relay_pool_size - 1)) turn=$turn signal=$((base + relay_pool_size + 1))"
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: crossdesk/crossdesk-server:v1.1.43
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: init-secrets
+          image: crossdesk/crossdesk-server:v1.1.43
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /etc/crossdesk/init-secrets.sh
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-varvn-libvn-crossdesk
+              mountPath: /var/lib/crossdesk
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/crossdesk/init-secrets.sh
+              subPath: vn-etcvn-crossdeskvn-initvn-secretsvn-sh
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/crossdesk/allocate-network.sh
+              subPath: vn-etcvn-crossdeskvn-allocatevn-networkvn-sh
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: crossdesk/crossdesk-server:v1.1.43
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - exec /bin/sh /etc/crossdesk/start-server.sh
+          env:
+            - name: EXTERNAL_IP
+              value: 127.0.0.1
+            - name: CROSSDESK_SERVER_PORT
+              value: '9099'
+            - name: CROSSDESK_MAX_CONNECTIONS
+              value: '8192'
+            - name: CROSSDESK_MAX_HANDSHAKES
+              value: '128'
+            - name: CROSSDESK_HANDSHAKE_SOURCE_CONCURRENCY
+              value: '16'
+            - name: CROSSDESK_HANDSHAKE_SOURCE_PER_MINUTE
+              value: '120'
+            - name: CROSSDESK_AUTH_WORKERS
+              value: '2'
+            - name: CROSSDESK_AUTH_QUEUE_CAPACITY
+              value: '4096'
+            - name: CROSSDESK_AUTH_SOURCE_CAPACITY
+              value: '256'
+            - name: CROSSDESK_AUTH_SOURCE_PER_MINUTE
+              value: '60'
+            - name: CROSSDESK_AUTH_TIMEOUT_SECONDS
+              value: '600'
+            - name: CROSSDESK_ANNOUNCEMENT_INTERVAL_MS
+              value: '250'
+            - name: CROSSDESK_LOG_RETENTION_DAYS
+              value: '185'
+            - name: CROSSDESK_OFFLINE_RETENTION_DAYS
+              value: '180'
+            - name: CROSSDESK_RETENTION_INTERVAL_SECONDS
+              value: '3600'
+            - name: COTURN_PUBLIC_HOST
+              value: tcp.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: COTURN_PORT
+              value: '0'
+            - name: COTURN_AUTH_SECRET
+              value: ''
+            - name: COTURN_STATELESS_NONCE_SECRET
+              value: ''
+            - name: COTURN_CREDENTIAL_TTL_SECONDS
+              value: '3600'
+            - name: CROSSDESK_ICE_SERVERS
+              value: ''
+            - name: ADMIN_USERNAME
+              value: ${{ inputs.admin_username }}
+            - name: ADMIN_PASSWORD
+              value: ${{ inputs.admin_password }}
+          ports:
+            - name: signal
+              containerPort: 9099
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          startupProbe:
+            exec:
+              command:
+                - /bin/sh
+                - /etc/crossdesk/health-check.sh
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - /etc/crossdesk/health-check.sh
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - /etc/crossdesk/health-check.sh
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-varvn-libvn-crossdesk
+              mountPath: /var/lib/crossdesk
+            - name: vn-varvn-libvn-crossdesk
+              mountPath: /var/log/crossdesk
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/crossdesk/start-server.sh
+              subPath: vn-etcvn-crossdeskvn-startvn-servervn-sh
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/crossdesk/health-check.sh
+              subPath: vn-etcvn-crossdeskvn-healthvn-checkvn-sh
+        - name: coturn
+          image: coturn/coturn:4.17.2-r0-debian@sha256:aa68aab64a3b929d57fc2924c98ea447bf996cf8dade2508e7b71eaf23f1f14e
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 65534
+            runAsGroup: 65534
+            runAsNonRoot: true
+          command:
+            - /bin/sh
+            - -c
+            - exec /bin/sh /etc/crossdesk/start-coturn.sh
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: TURN_MIN_PORT
+              value: '0'
+            - name: TURN_MAX_PORT
+              value: '0'
+            - name: TURN_LISTEN_PORT
+              value: '0'
+            - name: COTURN_AUTH_SECRET
+              value: ''
+            - name: COTURN_STATELESS_NONCE_SECRET
+              value: ''
+          ports:
+            - name: turn-tcp
+              containerPort: 3478
+              protocol: TCP
+            - name: turn-udp
+              containerPort: 3478
+              protocol: UDP
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          startupProbe:
+            tcpSocket:
+              port: turn-tcp
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: turn-tcp
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: turn-tcp
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-varvn-libvn-crossdesk
+              mountPath: /var/lib/crossdesk
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/crossdesk/start-coturn.sh
+              subPath: vn-etcvn-crossdeskvn-startvn-coturnvn-sh
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-varvn-libvn-crossdesk
+        annotations:
+          path: /var/lib/crossdesk
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  selector:
+    app: ${{ defaults.app_name }}
+  ports:
+    - name: relay-0
+      protocol: UDP
+      port: 30000
+      targetPort: 30000
+    - name: turn-tcp
+      protocol: TCP
+      port: 3478
+      targetPort: 3478
+    - name: turn-udp
+      protocol: UDP
+      port: 3478
+      targetPort: 3478
+    - name: signal
+      protocol: TCP
+      port: 9099
+      targetPort: 9099
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+    nginx.ingress.kubernetes.io/proxy-ssl-verify: 'off'
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 9099
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-network
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-network
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-network
+      annotations:
+        sealos.io/service-account-token-reason: Allocate Sealos NodePorts for CrossDesk signaling and TURN traffic.
+    spec:
+      serviceAccountName: ${{ defaults.app_name }}
+      restartPolicy: Never
+      containers:
+        - name: network
+          image: bitnamilegacy/kubectl:1.28.9
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /etc/crossdesk/allocate-network.sh
+          env:
+            - name: SEALOS_NAMESPACE
+              value: ${{ SEALOS_NAMESPACE }}
+            - name: APP_NAME
+              value: ${{ defaults.app_name }}
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/crossdesk/allocate-network.sh
+              subPath: vn-etcvn-crossdeskvn-allocatevn-networkvn-sh
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}/admin
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/crossdesk/logo.png
+  name: CrossDesk Server
+  type: link

@@ -1,0 +1,358 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: headroom
+spec:
+  title: Headroom
+  url: https://www.headroomlabs.ai
+  gitRepo: https://github.com/headroomlabs-ai/headroom
+  author: Sealos
+  description: Run a private context-compression proxy for OpenAI-compatible and Anthropic LLM traffic, with a live savings dashboard and persistent workspace.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/headroom/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/headroom/logo.svg
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/headroom/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - ai
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: headroom-${{ random(8) }}
+    app_host:
+      type: string
+      value: headroom-${{ random(8) }}
+  inputs:
+    proxy_token:
+      description: Bearer token required by API clients. Use a long random value with letters, digits, dots, underscores, or hyphens.
+      type: string
+      default: ''
+      required: true
+  i18n:
+    zh:
+      description: 运行私有的 OpenAI 兼容和 Anthropic LLM 上下文压缩代理，提供实时节省看板与持久化工作区。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/headroom/README_zh.md
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/headroomlabs-ai/headroom:0.45.0-nonroot
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/headroomlabs-ai/headroom:0.45.0-nonroot
+          imagePullPolicy: IfNotPresent
+          args:
+            - --host
+            - 0.0.0.0
+            - --port
+            - '8787'
+          env:
+            - name: HOME
+              value: /home/nonroot
+            - name: HEADROOM_HOST
+              value: 0.0.0.0
+            - name: HEADROOM_PORT
+              value: '8787'
+            - name: HEADROOM_WORKSPACE_DIR
+              value: /home/nonroot/.headroom
+            - name: HEADROOM_CONFIG_DIR
+              value: /home/nonroot/.headroom/config
+            - name: HEADROOM_PROXY_TOKEN
+              value: ${{ inputs.proxy_token }}
+            - name: HEADROOM_TELEMETRY
+              value: 'on'
+            - name: HEADROOM_BEACON
+              value: 'off'
+            - name: HEADROOM_DISABLE_KOMPRESS
+              value: '1'
+            - name: HEADROOM_COMPRESS_ALLOW_REMOTE
+              value: '1'
+            - name: HEADROOM_SAVINGS_PROFILE
+              value: balanced
+            - name: PYTHONUNBUFFERED
+              value: '1'
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 8787
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 102Mi
+            limits:
+              cpu: 1
+              memory: 1024Mi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-homevn-nonrootvn-headroom
+              mountPath: /home/nonroot/.headroom
+        - name: dashboard-proxy
+          image: nginxinc/nginx-unprivileged:1.30.3-alpine-slim
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: dashboard
+              containerPort: 8080
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          readinessProbe:
+            tcpSocket:
+              port: dashboard
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: vn-etcvn-nginxvn-confvn-dvn-defaultvn-conf
+              readOnly: true
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-homevn-nonrootvn-headroom
+        annotations:
+          path: /home/nonroot/.headroom
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-etcvn-nginxvn-confvn-dvn-defaultvn-conf: |
+    server {
+      listen 8080;
+      server_name _;
+
+      location /dashboard {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Headroom-Proxy-Token "${{ inputs.proxy_token }}";
+        proxy_read_timeout 300s;
+      }
+
+      location /stats {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Headroom-Proxy-Token "${{ inputs.proxy_token }}";
+        proxy_read_timeout 300s;
+      }
+
+      location /metrics {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+        proxy_set_header Host 127.0.0.1:8787;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Headroom-Proxy-Token "${{ inputs.proxy_token }}";
+        proxy_read_timeout 300s;
+      }
+
+      location = / {
+        return 302 /dashboard;
+      }
+
+      location / {
+        return 404;
+      }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+    - name: dashboard
+      port: 8080
+      targetPort: dashboard
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8080
+          - pathType: Prefix
+            path: /dashboard
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8080
+          - pathType: Prefix
+            path: /stats
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8080
+          - pathType: Prefix
+            path: /metrics
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8080
+          - pathType: Prefix
+            path: /health
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /readyz
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+          - pathType: Prefix
+            path: /v1
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/headroom/logo.svg
+  name: Headroom
+  type: link

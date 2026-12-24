@@ -1,0 +1,305 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: voicestudio
+spec:
+  title: VoiceStudio
+  url: https://voicestudio.sh
+  gitRepo: https://github.com/debpalash/VoiceStudio
+  author: Sealos
+  description: Self-hosted, local-first AI voice studio for voice cloning, voice design, transcription, dictation, dubbing, and audiobook narration.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/voicestudio/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/voicestudio/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/voicestudio/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - ai
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: voicestudio-${{ random(8) }}
+    app_host:
+      type: string
+      value: voicestudio-${{ random(8) }}
+  inputs:
+    omni_api_key:
+      description: Administrator API key required by the browser login screen and remote API. Use a strong non-whitespace secret; a 43-character URL-safe token generated with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'` is recommended.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 自托管、本地优先的 AI 语音工作台，支持声音克隆、声音设计、转写、听写、视频配音与有声书旁白。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/voicestudio/README_zh.md
+      inputs:
+        omni_api_key:
+          description: 浏览器登录页和远程 API 所需的管理员 API Key。请使用非空白的高强度随机密钥，建议使用 `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'` 生成的 43 位 URL 安全令牌。
+          type: string
+          required: true
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-optvn-sealosvn-audiosealvn-initvn-sh: |
+    set -eu
+    out="/data/cache/audioseal"
+    mkdir -p "$out"
+    fetch() {
+      file="$1"
+      remote="$2"
+      sha="$3"
+      target="$out/$file"
+      if [ -f "$target" ] && [ "$(sha256sum "$target" | cut -d" " -f1)" = "$sha" ]; then
+        return 0
+      fi
+      tmp="$target.part"
+      attempt=1
+      while [ "$attempt" -le 6 ]; do
+        rm -f "$tmp"
+        if wget -q -T 90 -O "$tmp" "https://hf-mirror.com/facebook/audioseal/resolve/main/$remote"; then
+          actual="$(sha256sum "$tmp" | cut -d" " -f1)"
+          if [ "$actual" = "$sha" ]; then
+            mv "$tmp" "$target"
+            return 0
+          fi
+          echo "checksum mismatch for $remote (attempt $attempt)" >&2
+        else
+          echo "download failed for $remote (attempt $attempt)" >&2
+        fi
+        rm -f "$tmp"
+        attempt=$((attempt + 1))
+        if [ "$attempt" -le 6 ]; then
+          sleep $((attempt * 3))
+        fi
+      done
+      echo "unable to download verified $remote" >&2
+      return 1
+    }
+    fetch 0f195d476dd87ca1bd7b09e6 generator_base.pth 7a845b5fbe9364a63a3909d8ab3fe064d13a76ae4c2e983573e08c69b7b51748
+    fetch 94c8df0b1d5ea8e45af4c884 detector_base.pth 8a78e8a83584113523e161fc599fcab10fd0e94c04d2eb9d2fa1e9ec91ab69d9
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: docker.io/palashdeb/omnivoice-studio:0.6.2@sha256:004e24632d7ecf18654f4dae8d773ee070a52868dc799cb856dc53744da395d5
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/debpalash/VoiceStudio/blob/v0.6.2/deploy/docker-compose.yml
+    docker-to-sealos.resource-override-source: "Sealos live tuning on 2026-12-18/19: 2 CPU / 4096Mi peaked at 2.3827 cores, 4095.62Mi memory, and 41.78% CFS throttling; 4 CPU / 8192Mi peaked at 4.8774 cores, 4509.18Mi memory, and 19.74% CFS throttling. Final 8 CPU / 8192Mi over 601.64s (263 samples) peaked at 1.8013 cores, 4520.38Mi memory, and 0.17% CFS throttling; a final 65s stability window peaked at 0.0485 cores and 4497.08Mi with 0% CFS throttling, zero OOM kills, zero restarts, and continuous readiness."
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: cache-audioseal
+          image: public.ecr.aws/docker/library/alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /opt/sealos/audioseal-init.sh
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/sealos/audioseal-init.sh
+              subPath: vn-optvn-sealosvn-audiosealvn-initvn-sh
+              readOnly: true
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: docker.io/palashdeb/omnivoice-studio:0.6.2@sha256:004e24632d7ecf18654f4dae8d773ee070a52868dc799cb856dc53744da395d5
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: OMNIVOICE_API_KEY
+              value: ${{ inputs.omni_api_key }}
+            - name: OMNIVOICE_SERVER_MODE
+              value: '1'
+            - name: OMNIVOICE_DATA_DIR
+              value: /data
+            - name: HF_HOME
+              value: /models/huggingface
+            - name: HF_ENDPOINT
+              value: https://hf-mirror.com
+            - name: AUDIOSEAL_CACHE_DIR
+              value: /data/cache
+            - name: PYTHONPATH
+              value: /app/backend
+            - name: PYTHONUNBUFFERED
+              value: '1'
+            - name: OMNIVOICE_ALLOWED_HOSTS
+              value: .${{ SEALOS_CLOUD_DOMAIN }}
+            - name: OMNIVOICE_ANALYTICS_DISABLED
+              value: '1'
+            - name: TZ
+              value: Asia/Shanghai
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 3900
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 800m
+              memory: 819Mi
+              ephemeral-storage: 1Gi
+            limits:
+              cpu: '8'
+              memory: 8192Mi
+              ephemeral-storage: 6Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/voicestudio/logo.png
+  name: VoiceStudio
+  type: link

@@ -1,0 +1,220 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: skytrace
+spec:
+  title: Skytrace
+  url: https://sky.luftaquila.io
+  gitRepo: https://github.com/luftaquila/skytrace
+  author: Sealos
+  description: Self-hosted 3D flight tracker with live ADS-B traffic, flight history, coverage maps, and token-authenticated receiver uploads.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/skytrace/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/skytrace/logo.svg
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/skytrace/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: skytrace-${{ random(8) }}
+    app_host:
+      type: string
+      value: skytrace-${{ random(8) }}
+  inputs:
+    receiver_id:
+      description: Receiver identifier for ADS-B uploads. Use 1-64 characters starting with a letter or digit; later characters may also be dot, underscore, colon, or hyphen.
+      type: string
+      default: receiver-01
+      required: true
+    receiver_token:
+      description: Bearer token for ADS-B receiver uploads. Use at least 32 ASCII letters, digits, hyphens, or underscores; do not use quotes or backslashes.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 自托管 3D 航班追踪应用，支持 ADS-B 实时流量、航班历史、接收器覆盖范围和基于令牌认证的接收器数据上传。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/skytrace/README_zh.md
+      inputs:
+        receiver_id:
+          description: ADS-B 上传使用的接收器标识。长度为 1-64 个字符，首字符为字母或数字，后续可包含点、下划线、冒号或连字符。
+        receiver_token:
+          description: ADS-B 接收器上传使用的 Bearer 令牌。至少 32 个 ASCII 字母、数字、连字符或下划线，请勿包含引号或反斜杠。
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/luftaquila/skytrace:v0.1.0@sha256:8c08ecac871af429d5677e421e4bf3ab017d1a904388f68d2b99218060c668f2
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/luftaquila/skytrace/blob/v0.1.0/compose.yml
+    docker-to-sealos.resource-override-source: "Live Sealos validation on 2026-12-18: 500m CPU / 128Mi memory limit with 50m / 12Mi requests passed cold start, ADS-B ingest, live/history/coverage/UI checks, a 65-second stability window, 0 restarts, 0 OOM kills, and 0% CFS throttling; observed peak 0.023 CPU cores and 15.4Mi memory."
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: false
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/luftaquila/skytrace:v0.1.0@sha256:8c08ecac871af429d5677e421e4bf3ab017d1a904388f68d2b99218060c668f2
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PORT
+              value: '3000'
+            - name: SKYTRACE_DB_PATH
+              value: /data/skytrace.db
+            - name: TZ
+              value: UTC
+            - name: SKYTRACE_RECEIVER_TOKENS
+              value: '{"${{ inputs.receiver_id }}":"${{ inputs.receiver_token }}"}'
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/skytrace/logo.svg
+  name: Skytrace
+  type: link

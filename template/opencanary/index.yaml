@@ -1,0 +1,239 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: opencanary
+spec:
+  title: OpenCanary
+  url: https://opencanary.org
+  gitRepo: https://github.com/thinkst/opencanary
+  author: Thinkst Canary
+  description: Self-hosted HTTP honeypot that serves a Synology NAS login decoy, records page visits, submitted credentials, and unsupported methods as structured JSON events, and streams captured activity through Kubernetes logs.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/opencanary/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/opencanary/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/opencanary/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - monitor
+  defaults:
+    app_name:
+      type: string
+      value: opencanary-${{ random(8) }}
+    app_host:
+      type: string
+      value: opencanary-${{ random(8) }}
+  i18n:
+    zh:
+      description: 自托管 HTTP 蜜罐，提供 Synology NAS 登录诱饵页，将页面访问、提交的凭据与不支持的方法记录为结构化 JSON 事件，并通过 Kubernetes 日志输出捕获的活动。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/opencanary/README_zh.md
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-etcvn-opencanarydvn-opencanaryvn-conf: |
+    {
+      "device.node_id": "opencanary",
+      "ip.ignorelist": [],
+      "logtype.ignorelist": [],
+      "http.enabled": true,
+      "http.port": 8080,
+      "http.skin": "nasLogin",
+      "http.banner": "Apache/2.2.22 (Ubuntu)",
+      "http.log_unimplemented_method_requests": true,
+      "http.log_redirect_request": false,
+      "ftp.enabled": false,
+      "https.enabled": false,
+      "mongodb.enabled": false,
+      "portscan.enabled": false,
+      "logger": {
+        "class": "PyLogger",
+        "kwargs": {
+          "formatters": {
+            "plain": {
+              "format": "%(message)s"
+            }
+          },
+          "handlers": {
+            "console": {
+              "class": "logging.StreamHandler",
+              "stream": "ext://sys.stdout"
+            }
+          }
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: docker.io/thinkst/opencanary@sha256:3908c4eaebf12d71db222d105f3e11d1aea5fab9ee635de94960ddb7c73551e4
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/thinkst/opencanary/blob/dedc8e37305d0bc412edbdd9e2bcbd79788a080f/Dockerfile.latest
+    docker-to-sealos.resource-override-source: 'Live Sealos validation on 2026-12-22: a 500m rollout peaked at 0.5032 cores (100.65% of the limit) with 18/207 sampled throttled CFS periods (8.70%) and 32/222 total (14.41%). A 1 CPU rollout peaked at 0.8397 cores (83.97%) with 2/190 sampled throttled periods (1.05%). Final 2 CPU / 128Mi with 200m / 12Mi requests completed a fresh cold start in 3.45s, served HTTP 200 at 3.66s, peaked at 0.6564 cores (32.82%), stayed at or below 0.0411 cores (2.06%) after Ready, recorded 0/206 throttled CFS periods, used 47.21Mi peak memory, and passed 12 actions and 64.53s of stability with zero OOM kills, restarts, or readiness flaps.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: docker.io/thinkst/opencanary@sha256:3908c4eaebf12d71db222d105f3e11d1aea5fab9ee635de94960ddb7c73551e4
+          imagePullPolicy: IfNotPresent
+          command:
+            - /opencanary/.venv/bin/twistd
+          args:
+            - -noy
+            - /opencanary/.venv/bin/opencanary.tac
+            - --pidfile
+            - /tmp/opencanaryd.pid
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: '1'
+            - name: PYTHONUNBUFFERED
+              value: '1'
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 1
+            failureThreshold: 15
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 200m
+              memory: 12Mi
+            limits:
+              cpu: 2
+              memory: 128Mi
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/opencanaryd/opencanary.conf
+              subPath: vn-etcvn-opencanarydvn-opencanaryvn-conf
+              readOnly: true
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/opencanary/logo.png
+  name: OpenCanary
+  type: link

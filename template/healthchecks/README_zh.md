@@ -54,6 +54,7 @@ Healthchecks 是一个由 Gunicorn 提供服务的 Django 应用。项目用于�
 - **注册开关**：通过 `REGISTRATION_OPEN=False` 关闭
 - **调试模式**：通过 `DEBUG=False` 关闭
 - **Worker 数量**：两个 Gunicorn Worker
+- **控制套接字**：通过 `GUNICORN_CMD_ARGS=--no-control-socket` 关闭
 - **时区**：`Asia/Shanghai`
 - **持久化**：1Gi 数据卷挂载到 `/data`
 - **健康检查**：对 `/` 发起 HTTP 启动、就绪和存活探针，并携带公网 Host 头
@@ -62,10 +63,10 @@ Healthchecks 是一个由 Gunicorn 提供服务的 Django 应用。项目用于�
 
 | 组件 | CPU 请求 | CPU 上限 | 内存请求 | 内存上限 | 存储 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Healthchecks | 20m | 200m | 51Mi | 512Mi | 1Gi 数据卷 |
-| 数据库初始化容器 | 20m | 200m | 51Mi | 512Mi | 共享数据卷 |
+| Healthchecks | 50m | 500m | 51Mi | 512Mi | 1Gi 数据卷 |
+| 数据库初始化容器 | 50m | 500m | 51Mi | 512Mi | 共享数据卷 |
 
-该配置通过冷启动、管理员登录、创建项目、创建检查和实时 Ping 验证，重启次数为零。仪表盘加载后，两个 Gunicorn Worker 的内存占用稳定在约 270Mi。
+该配置通过冷启动、管理员登录、创建项目、创建检查、实时 Ping 和 Pod 替换验证，重启次数为零。仪表盘加载后，两个 Gunicorn Worker 的内存占用稳定在约 260Mi。
 
 ## 为什么在 Sealos 上部署 Healthchecks
 

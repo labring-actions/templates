@@ -1,35 +1,16 @@
-# FastGPT
+# FastGPT 4.18
 
-This template updates FastGPT to the topology used by the upstream `deploy/docker/cn/docker-compose.pg.yml` release line and maps it onto Sealos-native resources.
+Deploy FastGPT Community on Sealos, optionally with Pro. The template also deploys Plugin, Code Sandbox, MCP, AIProxy, MongoDB, and Redis.
 
-It deploys:
+## New installations
 
-- FastGPT main app
-- FastGPT Plugin
-- FastGPT Code Sandbox
-- FastGPT MCP Server
-- AIProxy
-- MongoDB
-- PostgreSQL for FastGPT vector storage
-- PostgreSQL for AIProxy
-- Redis
-- Sealos object storage buckets for public and private assets
+- Pro defaults to single-team mode (`single`). Choose `multi` or `sync` if needed. Sync mode requires an external user-system base URL. If that service requires authentication, create a Secret named `<app-name>-external-user-system` in the instance namespace with the key `auth-token`, and ensure the Pro Pod is restarted to read it.
+- A dedicated, persistent PostgreSQL 16 instance with pgvector 0.8.7 is the default vector database. It has no public endpoint. AIProxy continues to use Sealos-managed PostgreSQL. Enable managed vector storage only after confirming its compatibility. Before App starts, the template checks pgvector ≥ 0.8.0 and `btree_gin`, GIN, and HNSW support with the App's database identity in a rolled-back transaction. Update any installed `vector` extension below 0.8.0 before deploying.
+- Sealos object storage is the default, with optional bundled S3-compatible storage. The MCP HTTPS endpoint is seeded on first initialization. Optional Skills use the cluster's BatchSandbox controller, OpenSandbox Server, and the volume manager; the target cluster must provide the associated controller, permissions, and storage class.
+- After startup, sign in to FastGPT as `root` with initial password `123456`, set a new password immediately, and configure models. A successful login alone does not validate storage, retrieval, or Skills.
 
-During deployment, enable **Deploy the commercial edition** to add the FastGPT Pro service. Leave it disabled to deploy the open-source edition only.
+## Existing installations
 
-## Notes
+Do not reapply a one-click install over an existing instance or redirect its vector connection to the new empty database. Back up MongoDB, PostgreSQL, and object storage and follow the [4.18 upgrade guide](https://doc.fastgpt.io/self-host/upgrading/4-18/4180). Preserve the existing connections, secrets, volumes, and actual Pro team mode. Do not change PostgreSQL major versions without a separate data migration.
 
-1. Wait a few minutes after deployment so the database clusters and the AIProxy database init job can finish.
-2. Sign in with username `root` and the initial password `123456`. Since FastGPT v4.17.3 the root password can no longer be set through an environment variable (`DEFAULT_ROOT_PSW`), and the first sign-in requires setting a new password to activate the account. If you lose the password, reset it inside the FastGPT container with `node /app/scripts/reset-root-password.cjs '<new-password>'`.
-3. AI models still need to be configured after deployment. AIProxy is deployed internally and is consumed through FastGPT's built-in integration.
-4. The MCP public address is preconfigured in `config.json`.
-5. Agent sandbox integration is disabled by default because the upstream Docker topology depends on Docker-socket-based services. If you already have a hosted sandbox service, fill `agent_sandbox_baseurl` and `agent_sandbox_token` during deployment.
-6. The ingress annotations follow the shared Sealos template defaults. If you need uploads larger than 32 MB, change the ingress `nginx.ingress.kubernetes.io/proxy-body-size` after deployment.
-
-## Storage
-
-This template uses Sealos object storage instead of the upstream embedded MinIO service. Public and private buckets are provisioned automatically and wired into FastGPT and FastGPT Plugin.
-
-## Databases
-
-The FastGPT PostgreSQL database runs on Sealos Database and is intended for the pgvector-backed FastGPT deployment path represented by the upstream compose file.
+The mounted `defaultConfig.json` seeds only an instance with no existing business configuration domains. It does not override saved configuration. After upgrade, check site URLs, object storage, subservices, and the sandbox image in the admin UI. To keep full-text search available during upgrade, set `TMP_MIGRATE_FULL_TEXT=true` before startup as documented. Validate historical search, new writes, file round trips, and sandbox create/pause/resume before a production rollout.

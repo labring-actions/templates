@@ -1,0 +1,425 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: sync-in
+spec:
+  title: Sync-in
+  url: https://sync-in.com
+  gitRepo: https://github.com/Sync-in/server
+  author: Sealos
+  description: Self-hosted file storage, synchronization, and collaboration platform with spaces, shares, WebDAV, full-text search, and optional document editors.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/sync-in/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/sync-in/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/sync-in/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - storage
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: sync-in-${{ random(8) }}
+    app_host:
+      type: string
+      value: sync-in-${{ random(8) }}
+    mariadb_root_password:
+      type: string
+      value: ${{ random(64).toLowerCase().replace(/[^0-9a-f]/g, 'a') }}
+    auth_encryption_key:
+      type: string
+      value: ${{ random(64).toLowerCase().replace(/[^0-9a-f]/g, 'a') }}
+    access_token_secret:
+      type: string
+      value: ${{ random(64).toLowerCase().replace(/[^0-9a-f]/g, 'a') }}
+    refresh_token_secret:
+      type: string
+      value: ${{ random(64).toLowerCase().replace(/[^0-9a-f]/g, 'a') }}
+  inputs:
+    admin_login:
+      description: Login name for the initial administrator account, for example admin.
+      type: string
+      required: true
+    admin_password:
+      description: Password for the initial administrator account. Use at least 4 characters.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 自托管文件存储、同步与协作平台，支持空间、分享、WebDAV、全文搜索及可选的在线文档编辑器。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/sync-in/README_zh.md
+      inputs:
+        admin_login:
+          description: 初始管理员账户的登录名，例如 admin。
+        admin_password:
+          description: 初始管理员账户的密码，至少 4 个字符。
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-db-env
+  labels:
+    app: ${{ defaults.app_name }}-db-env
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-db-env
+data:
+  MARIADB_ROOT_PASSWORD: ${{ defaults.mariadb_root_password }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-mariadb
+  annotations:
+    originImageName: mariadb:11.4.7@sha256:39596f079862334be04f4231664862e55d4febe54309cc62f750f2297de85b06
+    docker-to-sealos.resource-override-source: 'The upstream Docker Compose requires MariaDB 11 for utf8mb4_uca1400_ai_ci and BEGIN NOT ATOMIC migrations. KubeBlocks in this Sealos release provides MariaDB 10.6 only, so this template follows the existing erpnext template with a dedicated MariaDB StatefulSet.'
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-mariadb
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-mariadb
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-mariadb
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-mariadb
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-mariadb
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-mariadb
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: ${{ defaults.app_name }}-mariadb
+          image: mariadb:11.4.7@sha256:39596f079862334be04f4231664862e55d4febe54309cc62f750f2297de85b06
+          imagePullPolicy: IfNotPresent
+          args:
+            - --event-scheduler=ON
+            - --innodb_ft_cache_size=16000000
+            - --max-allowed-packet=1G
+            - --character-set-server=utf8mb4
+            - --collation-server=utf8mb4_uca1400_ai_ci
+            - --ignore_db_dirs=lost+found
+          envFrom:
+            - configMapRef:
+                name: ${{ defaults.app_name }}-db-env
+          env:
+            - name: MARIADB_DATABASE
+              value: sync_in
+            - name: MARIADB_AUTO_UPGRADE
+              value: '1'
+          ports:
+            - name: mysql
+              containerPort: 3306
+              protocol: TCP
+          startupProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - mariadb-admin ping -h 127.0.0.1 -uroot -p"$MARIADB_ROOT_PASSWORD"
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - mariadb-admin ping -h 127.0.0.1 -uroot -p"$MARIADB_ROOT_PASSWORD"
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - mariadb-admin ping -h 127.0.0.1 -uroot -p"$MARIADB_ROOT_PASSWORD"
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: vn-varvn-libvn-mysql
+              mountPath: /var/lib/mysql
+          resources:
+            requests:
+              cpu: 50m
+              memory: 51Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+  volumeClaimTemplates:
+    - metadata:
+        annotations:
+          path: /var/lib/mysql
+          value: '1'
+        name: vn-varvn-libvn-mysql
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-mariadb
+  labels:
+    app: ${{ defaults.app_name }}-mariadb
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-mariadb
+spec:
+  type: ClusterIP
+  ports:
+    - port: 3306
+      targetPort: mysql
+      protocol: TCP
+      name: mysql
+  selector:
+    app: ${{ defaults.app_name }}-mariadb
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-appvn-environmentvn-environmentvn-yaml: |
+    server:
+      host: 0.0.0.0
+      port: 8080
+      publicUrl: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      workers: 1
+      trustProxy: true
+      restartOnFailure: true
+    logger:
+      level: info
+      stdout: true
+      colorize: false
+    mysql:
+      url: mysql://root:${{ defaults.mariadb_root_password }}@${{ defaults.app_name }}-mariadb:3306/sync_in
+    cache:
+      adapter: mysql
+      ttl: 60
+    websocket:
+      adapter: cluster
+    auth:
+      provider: mysql
+      encryptionKey: placeholder
+      cookieSameSite: strict
+      token:
+        access:
+          secret: placeholder
+        refresh:
+          secret: placeholder
+      mfa:
+        totp:
+          enabled: true
+          issuer: Sync-in
+    applications:
+      users:
+        showUngroupedUsers: true
+      files:
+        dataPath: /app/data
+        transfers:
+          maxUploadSize: 5GB
+          maxChunkSize: 30MB
+        contentIndexing:
+          enabled: true
+          ocr:
+            enabled: false
+            languages: [eng]
+        trashRetention:
+          users: false
+          spaces: false
+        sampleDocuments: [opendocument, microsoft, drawio]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: syncin/server:2.7.0@sha256:54135938375d302ca4edfd6e31aec5f30192357c7912835b73853b9b9adbc565
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+        cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 8888
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: syncin/server:2.7.0@sha256:54135938375d302ca4edfd6e31aec5f30192357c7912835b73853b9b9adbc565
+          imagePullPolicy: IfNotPresent
+          startupProbe:
+            httpGet:
+              path: /healthz/ready
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          env:
+            - name: PUID
+              value: '8888'
+            - name: PGID
+              value: '8888'
+            - name: INIT_ADMIN
+              value: 'true'
+            - name: INIT_ADMIN_LOGIN
+              value: ${{ inputs.admin_login }}
+            - name: INIT_ADMIN_PASSWORD
+              value: ${{ inputs.admin_password }}
+            - name: SYNCIN_SERVER_PUBLICURL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: SYNCIN_AUTH_ENCRYPTIONKEY
+              value: ${{ defaults.auth_encryption_key }}
+            - name: SYNCIN_AUTH_TOKEN_ACCESS_SECRET
+              value: ${{ defaults.access_token_secret }}
+            - name: SYNCIN_AUTH_TOKEN_REFRESH_SECRET
+              value: ${{ defaults.refresh_token_secret }}
+            - name: SYNCIN_LOGGER_LEVEL
+              value: info
+            - name: SYNCIN_LOGGER_COLORIZE
+              value: 'false'
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /app/environment/environment.yaml
+              subPath: vn-appvn-environmentvn-environmentvn-yaml
+            - name: vn-appvn-data
+              mountPath: /app/data
+          resources:
+            requests:
+              cpu: 200m
+              memory: 51Mi
+            limits:
+              cpu: 2
+              memory: 512Mi
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        annotations:
+          path: /app/data
+          value: '1'
+        name: vn-appvn-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: 80
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/sync-in/logo.png
+  name: Sync-in
+  type: link

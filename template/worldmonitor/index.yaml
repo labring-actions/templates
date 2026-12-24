@@ -1,0 +1,637 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: worldmonitor
+spec:
+  title: World Monitor
+  url: https://www.worldmonitor.app/
+  gitRepo: https://github.com/koala73/worldmonitor
+  author: Sealos
+  description: Self-hosted real-time global intelligence dashboard for geopolitics, conflicts, shipping, markets, and country risk.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/worldmonitor/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/worldmonitor/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/worldmonitor/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - monitor
+  defaults:
+    app_host:
+      type: string
+      value: worldmonitor-${{ random(8) }}
+    app_name:
+      type: string
+      value: worldmonitor-${{ random(8) }}
+    session_secret:
+      type: string
+      value: ${{ random(64) }}
+    relay_secret:
+      type: string
+      value: ${{ random(64) }}
+    redis_token:
+      type: string
+      value: ${{ random(64) }}
+    relay_key:
+      type: string
+      value: ${{ random(64) }}
+  i18n:
+    zh:
+      description: 可自托管的实时全球情报仪表盘，聚合地缘政治、冲突、航运、市场与国家级风险数据。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/worldmonitor/README_zh.md
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-redis
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-redis
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-redis
+  labels:
+    kb.io/database: redis-7.2.7
+    clusterdefinition.kubeblocks.io/name: redis
+    clusterversion.kubeblocks.io/name: redis-7.2.7
+    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
+    app.kubernetes.io/version: 7.2.7
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+    topologyKeys:
+      - kubernetes.io/hostname
+  clusterDefinitionRef: redis
+  componentSpecs:
+    - componentDef: redis-7
+      name: redis
+      replicas: 1
+      enabledLogs:
+        - running
+      env:
+        - name: CUSTOM_SENTINEL_MASTER_NAME
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      serviceVersion: 7.2.7
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+    - componentDef: redis-sentinel-7
+      name: redis-sentinel
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-redis
+      serviceVersion: 7.2.7
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+  terminationPolicy: Delete
+  topology: replication
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-ais-relay-env
+  labels:
+    app: ${{ defaults.app_name }}-ais-relay-env
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-ais-relay-env
+data:
+  UPSTASH_REDIS_REST_URL: http://${{ defaults.app_name }}-redis-rest.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8080
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-env
+  labels:
+    app: ${{ defaults.app_name }}-env
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-env
+data:
+  UPSTASH_REDIS_REST_URL: http://${{ defaults.app_name }}-redis-rest.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-redis-rest
+  annotations:
+    originImageName: ghcr.io/koala73/worldmonitor-redis-rest@sha256:d48b2d043847656a455c7af84499c4c47cebf87db00f5d51a046e7c7102cdb05
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: https://github.com/koala73/worldmonitor/blob/main/docker-compose.yml
+  labels:
+    app: ${{ defaults.app_name }}-redis-rest
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-redis-rest
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-redis-rest
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-redis-rest
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+        - name: wait-for-redis
+          image: redis:7.2.7-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+          command:
+            - /bin/sh
+            - -c
+          args:
+            - until redis-cli -h ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local -p 6379 -a "$REDIS_PASSWORD" ping 2>/dev/null | grep -q PONG; do sleep 2; done
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+      containers:
+        - name: ${{ defaults.app_name }}-redis-rest
+          image: ghcr.io/koala73/worldmonitor-redis-rest@sha256:d48b2d043847656a455c7af84499c4c47cebf87db00f5d51a046e7c7102cdb05
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+            - name: SRH_TOKEN
+              value: ${{ defaults.redis_token }}
+            - name: SRH_CONNECTION_STRING
+              value: redis://:$(REDIS_PASSWORD)@${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local:6379
+            - name: PORT
+              value: '8080'
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-redis-rest
+  labels:
+    app: ${{ defaults.app_name }}-redis-rest
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-redis-rest
+spec:
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-redis-rest
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-ais-relay
+  annotations:
+    originImageName: ghcr.io/koala73/worldmonitor-ais-relay@sha256:9a2c7eea804c101899db3c2c2f7f3cd268155a4fc7e028b294c5ffe266a0c5b6
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: https://github.com/koala73/worldmonitor/blob/main/docker-compose.yml
+  labels:
+    app: ${{ defaults.app_name }}-ais-relay
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-ais-relay
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-ais-relay
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-ais-relay
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+        - name: wait-for-redis
+          image: redis:7.2.7-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+          command:
+            - /bin/sh
+            - -c
+          args:
+            - until redis-cli -h ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local -p 6379 -a "$REDIS_PASSWORD" ping 2>/dev/null | grep -q PONG; do sleep 2; done
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+      containers:
+        - name: ${{ defaults.app_name }}-ais-relay
+          image: ghcr.io/koala73/worldmonitor-ais-relay@sha256:9a2c7eea804c101899db3c2c2f7f3cd268155a4fc7e028b294c5ffe266a0c5b6
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: ${{ defaults.app_name }}-ais-relay-env
+          env:
+            - name: RELAY_SHARED_SECRET
+              value: ${{ defaults.relay_secret }}
+            - name: UPSTASH_REDIS_REST_TOKEN
+              value: ${{ defaults.redis_token }}
+            - name: UPSTASH_ALLOW_INSECURE_HTTP
+              value: 'true'
+            - name: API_BASE_URL
+              value: http://${{ defaults.app_name }}.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8080
+            - name: WORLDMONITOR_RELAY_KEY
+              value: ${{ defaults.relay_key }}
+            - name: MARKET_YAHOO_REFRESH_INTERVAL_MS
+              value: '900000'
+            - name: PORT
+              value: '3004'
+          ports:
+            - name: relay
+              containerPort: 3004
+              protocol: TCP
+          resources:
+            limits:
+              cpu: 500m
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 25Mi
+          startupProbe:
+            tcpSocket:
+              port: relay
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: relay
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: relay
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-ais-relay
+  labels:
+    app: ${{ defaults.app_name }}-ais-relay
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-ais-relay
+spec:
+  ports:
+    - name: relay
+      port: 3004
+      targetPort: relay
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-ais-relay
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/koala73/worldmonitor-selfhosted:2.11.11
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: https://github.com/koala73/worldmonitor/blob/main/docker-compose.yml
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+        - name: wait-for-redis
+          image: redis:7.2.7-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-redis-redis-account-default
+                  key: password
+          command:
+            - /bin/sh
+            - -c
+          args:
+            - until redis-cli -h ${{ defaults.app_name }}-redis-redis-redis.${{ SEALOS_NAMESPACE }}.svc.cluster.local -p 6379 -a "$REDIS_PASSWORD" ping 2>/dev/null | grep -q PONG; do sleep 2; done
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/koala73/worldmonitor-selfhosted:2.11.11
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: ${{ defaults.app_name }}-env
+          env:
+            - name: UPSTASH_REDIS_REST_TOKEN
+              value: ${{ defaults.redis_token }}
+            - name: WM_SESSION_SECRET
+              value: ${{ defaults.session_secret }}
+            - name: LOCAL_API_PORT
+              value: '46123'
+            - name: LOCAL_API_MODE
+              value: docker
+            - name: LOCAL_API_CLOUD_FALLBACK
+              value: 'false'
+            - name: WM_TRUSTED_PROXY_CIDRS
+              value: ''
+            - name: WS_RELAY_URL
+              value: http://${{ defaults.app_name }}-ais-relay.${{ SEALOS_NAMESPACE }}.svc.cluster.local:3004
+            - name: WORLDMONITOR_VALID_KEYS
+              value: ''
+            - name: RELAY_SHARED_SECRET
+              value: ${{ defaults.relay_secret }}
+            - name: WORLDMONITOR_RELAY_KEY
+              value: ${{ defaults.relay_key }}
+            - name: WORLDMONITOR_SELFHOST_RELAY
+              value: 'off'
+            - name: WORLDMONITOR_PUBLIC_HTTPS
+              value: '1'
+            - name: LLM_API_URL
+              value: ''
+            - name: LLM_API_KEY
+              value: ''
+            - name: LLM_MODEL
+              value: ''
+            - name: OPENROUTER_API_KEY
+              value: ''
+            - name: AISSTREAM_API_KEY
+              value: ''
+            - name: FINNHUB_API_KEY
+              value: ''
+            - name: ALPHA_VANTAGE_API_KEY
+              value: ''
+            - name: EIA_API_KEY
+              value: ''
+            - name: FRED_API_KEY
+              value: ''
+            - name: ACLED_EMAIL
+              value: ''
+            - name: ACLED_PASSWORD
+              value: ''
+            - name: ACLED_ACCESS_TOKEN
+              value: ''
+            - name: NASA_FIRMS_API_KEY
+              value: ''
+            - name: CLOUDFLARE_API_TOKEN
+              value: ''
+            - name: AVIATIONSTACK_API
+              value: ''
+            - name: TRAVELPAYOUTS_API_TOKEN
+              value: ''
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          resources:
+            limits:
+              cpu: 500m
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 25Mi
+          startupProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - wget -qO- --post-data="" http://127.0.0.1:8080/api/wm-session | grep -q '"ok":true'
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/sidecar-health
+              port: http
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/sidecar-health
+              port: http
+              scheme: HTTP
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/worldmonitor/logo.png
+  name: World Monitor
+  type: link

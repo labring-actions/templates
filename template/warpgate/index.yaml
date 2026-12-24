@@ -1,0 +1,279 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: warpgate
+spec:
+  title: Warpgate
+  url: https://warpgate.null.page
+  gitRepo: https://github.com/warp-tech/warpgate
+  author: Sealos
+  description: A self-hosted bastion host for SSH, HTTPS, MySQL, PostgreSQL, RDP, and VNC with browser access, session recording, SSO, and 2FA.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/warpgate/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/warpgate/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/warpgate/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - dev-ops
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: warpgate-${{ random(8) }}
+    app_host:
+      type: string
+      value: warpgate-${{ random(8) }}
+  inputs:
+    admin_password:
+      description: Password for the built-in admin account. Use 12-64 characters and avoid double quotes.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 自托管堡垒机，统一代理 SSH、HTTPS、MySQL、PostgreSQL、RDP 与 VNC，支持浏览器访问、会话录制、SSO 和双因素认证。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/warpgate/README_zh.md
+      inputs:
+        admin_password:
+          description: 内置 admin 账号的密码，使用 12-64 个字符并避免双引号。
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/warp-tech/warpgate:0.32.0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/warp-tech/warpgate/blob/0.32.0/docker/Dockerfile
+    docker-to-sealos.resource-override-source: Tested on Sealos with cold start, admin login, target creation, session recording, and a 60-second idle sample.
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: setup
+          image: ghcr.io/warp-tech/warpgate:0.32.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/local/bin/warpgate
+          args:
+            - -c
+            - /data/warpgate.yaml
+            - unattended-setup
+            - --data-path=/data
+            - --http-port=8888
+            - --ssh-port=2222
+            - --mysql-port=33306
+            - --record-sessions
+            - --listen-address=0.0.0.0
+            - --if-config-exists=bootstrap
+            - "--external-host=${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}"
+            - "--admin-password=${{ inputs.admin_password }}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/warp-tech/warpgate:0.32.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/local/bin/warpgate
+          args:
+            - -c
+            - /data/warpgate.yaml
+            - run
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+          ports:
+            - name: http
+              containerPort: 8888
+              protocol: TCP
+            - name: ssh
+              containerPort: 2222
+              protocol: TCP
+            - name: mysql
+              containerPort: 33306
+              protocol: TCP
+          startupProbe:
+            exec:
+              command:
+                - /usr/local/bin/warpgate
+                - -c
+                - /data/warpgate.yaml
+                - healthcheck
+            periodSeconds: 5
+            timeoutSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command:
+                - /usr/local/bin/warpgate
+                - -c
+                - /data/warpgate.yaml
+                - healthcheck
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - /usr/local/bin/warpgate
+                - -c
+                - /data/warpgate.yaml
+                - healthcheck
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 8888
+      targetPort: http
+      protocol: TCP
+    - name: ssh
+      port: 2222
+      targetPort: ssh
+      protocol: TCP
+    - name: mysql
+      port: 33306
+      targetPort: mysql
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+    nginx.ingress.kubernetes.io/proxy-ssl-verify: 'off'
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffering: 'off'
+    nginx.ingress.kubernetes.io/proxy-http-version: '1.1'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png|svg|woff2?)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8888
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/warpgate/logo.png
+  name: Warpgate
+  type: link

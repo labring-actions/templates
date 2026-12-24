@@ -1,0 +1,220 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: chhoto-url
+spec:
+  title: Chhoto URL
+  url: https://chhoto.link
+  gitRepo: https://github.com/SinTan1729/chhoto-url
+  author: Sealos
+  description: A fast, self-hosted URL shortener with SQLite storage, hit counts, QR codes, custom slugs, and optional OIDC.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/chhoto-url/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/chhoto-url/logo.svg
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/chhoto-url/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_host:
+      type: string
+      value: chhoto-url-${{ random(8) }}
+    app_name:
+      type: string
+      value: chhoto-url-${{ random(8) }}
+    password:
+      type: string
+      value: ${{ random(16) }}
+  inputs:
+    CHHOTO_PASSWORD:
+      description: Administrator password for the Chhoto URL web interface.
+      type: string
+      default: ${{ random(16) }}
+      required: true
+  i18n:
+    zh:
+      description: 快速的自托管 URL 短链服务，支持 SQLite 存储、点击统计、二维码、自定义短链和可选 OIDC。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/chhoto-url/README_zh.md
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: sintan1729/chhoto-url:7.11.12-alpine
+    deploy.cloud.sealos.io/minReplicas: "1"
+    deploy.cloud.sealos.io/maxReplicas: "1"
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: sintan1729/chhoto-url:7.11.12-alpine
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+          args:
+            - export CHHOTO_DB_URL=/data/urls.sqlite; exec /app/chhoto-url
+          env:
+            - name: CHHOTO_PASSWORD
+              value: ${{ inputs.CHHOTO_PASSWORD }}
+            - name: CHHOTO_SITE_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: CHHOTO_SQLITE_USE_WAL_MODE
+              value: "True"
+            - name: CHHOTO_REDIRECT_METHOD
+              value: TEMPORARY
+            - name: CHHOTO_SLUG_STYLE
+              value: Pair
+            - name: CHHOTO_TRY_LONGER_SLUG
+              value: "True"
+            - name: CHHOTO_EXIT_ON_NO_AUTH
+              value: "True"
+            - name: TZ
+              value: Asia/Shanghai
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 4567
+              protocol: TCP
+            - name: health
+              containerPort: 1729
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          startupProbe:
+            exec:
+              command:
+                - wget
+                - -qO-
+                - http://127.0.0.1:1729/healthz
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 36
+          readinessProbe:
+            exec:
+              command:
+                - wget
+                - -qO-
+                - http://127.0.0.1:1729/healthz
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: "1"
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/chhoto-url/logo.svg
+  name: Chhoto URL
+  type: link

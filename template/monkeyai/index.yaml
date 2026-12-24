@@ -1,0 +1,1398 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: monkeyai
+  annotations:
+    docker-to-sealos.database-mode: managed-kubeblocks
+spec:
+  title: MonkeyAI
+  url: https://work.baizhi.cloud/en/
+  gitRepo: https://github.com/chaitin/MonkeyAI
+  author: chaitin
+  description: Self-hosted open-source AI workspace for teams with enterprise administration, shared models, knowledge bases, MCP connectors, pgvector search, and bundled RustFS or optional Sealos S3 object storage.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/monkeyai/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/monkeyai/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/monkeyai/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - ai
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: monkeyai-${{ random(8) }}
+    app_host:
+      type: string
+      value: monkeyai-${{ random(8) }}
+    rustfs_access_key:
+      type: string
+      value: monkeyai${{ random(12) }}
+    rustfs_secret_key:
+      type: string
+      value: ${{ random(24) }}
+  inputs:
+    admin_email:
+      description: Initial administrator email address used when the users table is empty on first boot.
+      type: string
+      default: admin@baizhi.cloud
+      required: true
+    admin_password:
+      description: Initial administrator password (minimum 12 characters). Created only when the users table is empty on first boot; existing accounts are preserved on restart.
+      type: password
+      required: true
+    enable_s3_storage:
+      description: Store uploaded assets, knowledge-base files, and packages in a private Sealos ObjectStorageBucket. Disable to deploy the bundled RustFS S3-compatible service with persistent storage.
+      type: boolean
+      default: 'false'
+      required: false
+  i18n:
+    zh:
+      description: 开源团队 AI 工作空间与企业管理后台，支持模型与知识库共享、MCP 连接器、pgvector 向量检索，可选内置 RustFS 或 Sealos S3 对象存储。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/monkeyai/README_zh.md
+      inputs:
+        admin_email:
+          description: 首次启动且用户表为空时创建的初始管理员邮箱。
+        admin_password:
+          description: 初始管理员密码（至少 12 个字符）。仅在首次启动且用户表为空时创建；重启不会覆盖已有账号密码。
+        enable_s3_storage:
+          description: 使用私有 Sealos ObjectStorageBucket 保存上传素材、知识库文件与资源包。关闭后部署内置的 RustFS 对象存储服务与持久卷。
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+---
+${{ else() }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-rustfs
+  annotations:
+    originImageName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/basic/rustfs:v1.0.0-rc.5@sha256:b7014e0ce2bc703c1316b3ef760e29dfae61fe4a50d1a66fa89638e0f8ea211f
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: 'Live Sealos tuning on 2026-12-23: 500m / 512Mi used ~50.5MiB memory with 3/154 (1.95%) CFS throttling; downsizing to 500m / 256Mi (requests 50m / 25Mi) used 41.71MiB memory with 1/126 (0.79%) CFS throttling, zero OOM kills, and zero restarts.'
+  labels:
+    app: ${{ defaults.app_name }}-rustfs
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-rustfs
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-rustfs
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-rustfs
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-rustfs
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}-rustfs
+          image: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/basic/rustfs:v1.0.0-rc.5@sha256:b7014e0ce2bc703c1316b3ef760e29dfae61fe4a50d1a66fa89638e0f8ea211f
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: RUSTFS_ACCESS_KEY
+              value: ${{ defaults.rustfs_access_key }}
+            - name: RUSTFS_SECRET_KEY
+              value: ${{ defaults.rustfs_secret_key }}
+            - name: RUSTFS_VOLUMES
+              value: /data
+            - name: RUSTFS_OBS_LOG_DIRECTORY
+              value: /tmp/rustfs-logs
+            - name: RUSTFS_CONSOLE_ENABLE
+              value: 'false'
+          ports:
+            - name: s3
+              containerPort: 9000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: s3
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: s3
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: s3
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}-rustfs
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-rustfs
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-rustfs
+  labels:
+    app: ${{ defaults.app_name }}-rustfs
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-rustfs
+spec:
+  type: ClusterIP
+  ports:
+    - name: s3
+      port: 9000
+      targetPort: s3
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-rustfs
+---
+${{ endif() }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  annotations:
+    kubeblocks.io/extra-env: '{"KB_EMBEDDED_PGVECTOR":"on"}'
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+    topologyKeys:
+      - kubernetes.io/hostname
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  terminationPolicy: Delete
+  componentSpecs:
+    - name: postgresql
+      componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+  labels:
+    app: ${{ defaults.app_name }}-pg-init
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-init
+spec:
+  activeDeadlineSeconds: 900
+  backoffLimit: 8
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pg-init
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 120); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1
+              if ! psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='monkeyai'" | grep -qx 1; then
+                createdb -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" monkeyai
+              fi
+              psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d monkeyai -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector;"
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-migrate
+  labels:
+    app: ${{ defaults.app_name }}-migrate
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-migrate
+spec:
+  activeDeadlineSeconds: 900
+  backoffLimit: 8
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      initContainers:
+        - name: wait-for-postgresql
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 120); do
+                if psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d monkeyai -tAc "SELECT 1 FROM pg_extension WHERE extname='vector'" 2>/dev/null | grep -qx 1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "PostgreSQL database monkeyai with pgvector extension did not become ready" >&2
+              exit 1
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+      containers:
+        - name: migrate
+          image: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/monkeycode/monkeyai-migrate:v26122101@sha256:76a05852a61f959f0860e27d0056afbdb4f599b492249ec4e80b77f23e6f2917
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          args:
+            - -path=/migrations
+            - -database=postgres://$(PG_USER):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/monkeyai?sslmode=disable
+            - up
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-anydoc
+  annotations:
+    originImageName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/basic/anydoc:v1.0.2-slim@sha256:f822cfe4306a1a5655cb86e696432b71ef1e2baa69f0a5843cbe272929d1bd7d
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: 'Live Sealos tuning on 2026-12-23: 200m / 256Mi throttled severely during startup at 200/210 (95.24%) CFS periods and 1 / 512Mi still throttled at 9/37 (24.32%); 2 / 512Mi (requests 200m / 51Mi) passed with 1/34 (2.94%) cold-start throttling, 9.70MiB idle memory, zero OOM kills, and zero restarts while keeping 512Mi headroom for Office/PDF parsing.'
+  labels:
+    app: ${{ defaults.app_name }}-anydoc
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-anydoc
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-anydoc
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-anydoc
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: ${{ defaults.app_name }}-anydoc
+          image: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/basic/anydoc:v1.0.2-slim@sha256:f822cfe4306a1a5655cb86e696432b71ef1e2baa69f0a5843cbe272929d1bd7d
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SERVER_ADDR
+              value: ':8080'
+            - name: PARSER_CONCURRENT
+              value: '2'
+            - name: PARSER_MAX_OUTPUT_BYTES
+              value: '16777216'
+            - name: GLOG_GLOBAL_LEVEL
+              value: info
+            - name: GLOG_DISABLE_AUTO_CHECK
+              value: 'true'
+            - name: NO_PROXY
+              value: localhost,127.0.0.1,::1,.svc.cluster.local
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 36
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 200m
+              memory: 51Mi
+            limits:
+              cpu: '2'
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-anydoc
+  labels:
+    app: ${{ defaults.app_name }}-anydoc
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-anydoc
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-anydoc
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-backend
+  annotations:
+    originImageName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/monkeycode/monkeyai-backend:v26122101@sha256:1e2da9ea30fe0b045bf79fa22a23223d23a2596b97e246339ed95572ae998ebc
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: 'Live Sealos tuning on 2026-12-23: 1 / 1024Mi used 17.87MiB memory with 2/372 (0.54%) CFS throttling; downsizing to 500m / 256Mi (requests 50m / 25Mi) passed both RustFS mode (16.51MiB, 0/418 throttling) and Sealos S3 mode (15.05MiB, 0/98 throttling) with zero OOM kills and zero restarts.'
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-backend
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-backend
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-backend
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-migrations
+          image: public.ecr.aws/docker/library/postgres:16.4-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 180); do
+                if psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d monkeyai -tAc "SELECT 1 FROM schema_migrations WHERE dirty = false AND version >= 74" 2>/dev/null | grep -qx 1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "MonkeyAI database migrations did not finish in time" >&2
+              exit 1
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+      containers:
+        - name: ${{ defaults.app_name }}-backend
+          image: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/monkeycode/monkeyai-backend:v26122101@sha256:1e2da9ea30fe0b045bf79fa22a23223d23a2596b97e246339ed95572ae998ebc
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: MONKEYAI_DATABASE_URL
+              value: postgres://$(PG_USER):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/monkeyai?sslmode=disable
+            - name: MONKEYAI_HTTP_ADDR
+              value: ':8080'
+            - name: MONKEYAI_SERVICE_ROLE
+              value: ''
+            - name: MONKEYAI_PUBLIC_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: MONKEYAI_ANYDOC_URL
+              value: http://${{ defaults.app_name }}-anydoc.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8080
+            - name: MONKEYAI_ANYDOC_CALLBACK_BASE_URL
+              value: http://${{ defaults.app_name }}-backend.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8080
+            - name: MONKEYAI_RUNTIME_RELAY
+              value: 'true'
+            - name: MONKEYAI_RUNTIME_STATE_DIR
+              value: /app/runtime
+            - name: TMPDIR
+              value: /app/runtime/import-tmp
+            - name: MONKEYAI_LOG_LEVEL
+              value: info
+            - name: MONKEYAI_LOG_FORMAT
+              value: text
+            - name: MONKEYAI_INITIAL_ADMIN_NAME
+              value: MonkeyAI Admin
+            - name: MONKEYAI_INITIAL_ADMIN_EMAIL
+              value: ${{ inputs.admin_email }}
+            - name: MONKEYAI_INITIAL_ADMIN_PASSWORD
+              value: ${{ inputs.admin_password }}
+            - name: MONKEYAI_S3_REGION
+              value: us-east-1
+            - name: MONKEYAI_S3_FORCE_PATH_STYLE
+              value: 'true'
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+                  optional: true
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+                  optional: true
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+                  optional: true
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+                  optional: true
+            - name: MONKEYAI_S3_ENDPOINT
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: MONKEYAI_S3_BUCKET
+              value: $(S3_BUCKET)
+            - name: MONKEYAI_S3_ACCESS_KEY
+              value: $(S3_ACCESS_KEY_ID)
+            - name: MONKEYAI_S3_SECRET_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            ${{ else() }}
+            - name: MONKEYAI_S3_ENDPOINT
+              value: http://${{ defaults.app_name }}-rustfs.${{ SEALOS_NAMESPACE }}.svc.cluster.local:9000
+            - name: MONKEYAI_S3_BUCKET
+              value: monkeyai-resources
+            - name: MONKEYAI_S3_ACCESS_KEY
+              value: ${{ defaults.rustfs_access_key }}
+            - name: MONKEYAI_S3_SECRET_KEY
+              value: ${{ defaults.rustfs_secret_key }}
+            ${{ endif() }}
+            - name: NO_PROXY
+              value: localhost,127.0.0.1,::1,.svc.cluster.local
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-appvn-runtime
+              mountPath: /app/runtime
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-appvn-runtime
+        annotations:
+          path: /app/runtime
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}-backend
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-backend
+  labels:
+    app: ${{ defaults.app_name }}-backend
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-backend
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-backend
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}-admin
+  annotations:
+    originImageName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/monkeycode/monkeyai-admin:v26122101@sha256:716b6af0a948d34172898be13d386bf48a6011afa9e3e10bcbece1b7b3c94f85
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: 'Live Sealos tuning on 2026-12-23: 200m / 256Mi throttled at 3/23 (13.04%) CFS periods during cold start; 500m / 128Mi (requests 50m / 12Mi) passed with 0/14 (0.00%) throttling, 3.32MiB memory, zero OOM kills, and zero restarts.'
+  labels:
+    app: ${{ defaults.app_name }}-admin
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-admin
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-admin
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-admin
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}-admin
+          image: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/monkeycode/monkeyai-admin:v26122101@sha256:716b6af0a948d34172898be13d386bf48a6011afa9e3e10bcbece1b7b3c94f85
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-admin
+  labels:
+    app: ${{ defaults.app_name }}-admin
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-admin
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}-admin
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-etcvn-nginxvn-nginxvn-conf: |
+    load_module /usr/lib/nginx/modules/ngx_http_acme_module.so;
+
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr info;
+
+    events {
+        worker_connections 8192;
+    }
+
+    http {
+        include /etc/nginx/mime.types;
+        default_type application/octet-stream;
+
+        include /etc/nginx/monkeyai/logging.conf;
+
+        client_body_temp_path /tmp/client_body;
+        proxy_temp_path /tmp/proxy;
+        fastcgi_temp_path /tmp/fastcgi;
+        uwsgi_temp_path /tmp/uwsgi;
+        scgi_temp_path /tmp/scgi;
+
+        client_max_body_size 100m;
+        proxy_read_timeout 90s;
+        proxy_send_timeout 90s;
+
+        include /tmp/nginx/real-ip.conf;
+
+        sendfile on;
+        tcp_nopush on;
+        keepalive_timeout 65;
+        limit_conn_zone $server_name zone=client_downloads:1m;
+
+        map $http_x_forwarded_proto $monkeyai_forwarded_proto {
+            default $http_x_forwarded_proto;
+            ""      https;
+        }
+
+        ${{ if(inputs.enable_s3_storage === 'false') }}
+        upstream client_download_store {
+            server ${{ defaults.app_name }}-rustfs.${{ SEALOS_NAMESPACE }}.svc.cluster.local:9000;
+            keepalive 8;
+        }
+        ${{ endif() }}
+
+        gzip on;
+        gzip_vary on;
+        gzip_min_length 1024;
+        gzip_types text/plain text/css application/json application/javascript application/xml image/svg+xml;
+
+        upstream monkeyai_admin {
+            server ${{ defaults.app_name }}-admin.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8080;
+            keepalive 8;
+        }
+
+        upstream monkeyai_backend {
+            server ${{ defaults.app_name }}-backend.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8080;
+            keepalive 32;
+        }
+
+        include /tmp/nginx/preview-site.conf;
+        include /tmp/nginx/site.conf;
+    }
+  vn-etcvn-nginxvn-monkeyaivn-appvn-conf: |
+    location = /downloads.json {
+        proxy_pass http://monkeyai_backend;
+    }
+    location ^~ /client-dl/ {
+        proxy_pass http://monkeyai_backend;
+    }
+    location ^~ /api/admin/v1/client-distribution/ {
+        proxy_pass http://monkeyai_backend;
+        proxy_read_timeout 30m;
+        proxy_buffering off;
+    }
+    location ~ ^/client-objects/(?:desktop|mobile)/ {
+        limit_except GET { deny all; }
+        proxy_pass_request_headers off;
+        proxy_pass http://monkeyai_backend;
+    }
+    ${{ if(inputs.enable_s3_storage === 'false') }}
+    location /client-objects/ {
+        limit_except GET { deny all; }
+        limit_conn client_downloads 32;
+        limit_conn_status 429;
+        limit_rate 512k;
+        proxy_pass http://client_download_store/monkeyai-client-downloads/releases/;
+        proxy_pass_request_headers off;
+        proxy_set_header Range $http_range;
+        proxy_set_header If-Range $http_if_range;
+        proxy_set_header If-None-Match $http_if_none_match;
+        proxy_buffering off;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Content-Security-Policy "sandbox; default-src 'none'" always;
+    }
+    ${{ else() }}
+    location /client-objects/ {
+        return 404;
+    }
+    ${{ endif() }}
+
+    location /v2/ {
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Authorization $http_authorization;
+        proxy_buffering off;
+        proxy_read_timeout 30m;
+        proxy_send_timeout 30m;
+        access_log off;
+    }
+
+    location = /api/host/v1/install.sh {
+        proxy_pass http://monkeyai_backend;
+        proxy_set_header Host $http_host;
+        proxy_buffering off;
+        access_log off;
+        error_log /dev/null;
+        add_header Referrer-Policy "no-referrer" always;
+    }
+
+    location /preview/ {
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_read_timeout 30m;
+        proxy_buffering off;
+        access_log off;
+        error_log /dev/null;
+    }
+
+    location = /device {
+        add_header Referrer-Policy "no-referrer" always;
+        access_log off;
+        error_log /dev/null;
+        proxy_pass http://monkeyai_admin;
+    }
+
+    location = /api/auth/v1/client-requests/device {
+        proxy_pass http://monkeyai_backend;
+        proxy_set_header Host $http_host;
+        proxy_buffering off;
+        access_log off;
+        error_log /dev/null;
+    }
+
+    location ^~ /api/v1/design-resources/ {
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $monkeyai_forwarded_proto;
+        proxy_buffering off;
+        proxy_read_timeout 30m;
+        access_log off;
+        error_log /dev/null;
+        add_header Referrer-Policy "no-referrer" always;
+    }
+
+    location = /api/v1/endpoint-bridge {
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $http_host;
+        proxy_read_timeout 90s;
+        proxy_send_timeout 90s;
+        proxy_buffering off;
+        client_max_body_size 64k;
+    }
+
+    location ~ ^/api/v1/endpoints/[0-9a-f-]+/proxy/ {
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $http_host;
+        proxy_read_timeout 30m;
+        proxy_send_timeout 30m;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        client_max_body_size 64m;
+        access_log off;
+        error_log /dev/null;
+    }
+
+    location ~ ^/endpoints/[0-9a-f-]+/files/ {
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_read_timeout 30m;
+        proxy_buffering off;
+        access_log off;
+        error_log /dev/null;
+    }
+
+    location = /api/v1/endpoints/connect {
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $monkeyai_forwarded_proto;
+        proxy_buffering off;
+    }
+
+    location = /api/admin/v1/system-images/upload {
+        client_max_body_size 10241m;
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $monkeyai_forwarded_proto;
+        proxy_request_buffering off;
+        proxy_read_timeout 30m;
+        proxy_send_timeout 30m;
+    }
+
+    location ~ ^/api/admin/v1/resource-import-uploads(?:/|$) {
+        client_max_body_size 256m;
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $monkeyai_forwarded_proto;
+        proxy_request_buffering off;
+        proxy_read_timeout 30m;
+        proxy_send_timeout 30m;
+        proxy_buffering off;
+    }
+
+    location ~ ^/api/admin/v1/resource-imports(?:/preview)?$ {
+        client_max_body_size 2064m;
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $monkeyai_forwarded_proto;
+        proxy_request_buffering off;
+        proxy_read_timeout 30m;
+        proxy_send_timeout 30m;
+        proxy_buffering off;
+    }
+
+    location ~ ^/api/(?:admin/)?v1/skills(?:/[^/]+/package)?$ {
+        client_max_body_size 501m;
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $monkeyai_forwarded_proto;
+        proxy_request_buffering off;
+        proxy_read_timeout 30m;
+        proxy_send_timeout 30m;
+        proxy_buffering off;
+    }
+
+    location ~ ^/v1/(?:messages|responses|chat/completions)$ {
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $monkeyai_forwarded_proto;
+        proxy_read_timeout 10m;
+        proxy_buffering off;
+    }
+
+    location ~ ^/(?:api/(?:admin/)?v1/kb/[^/]+/imports/upload|mcp/kb(?:/[^/]+/files/upload)?)/?$ {
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $monkeyai_forwarded_proto;
+        proxy_read_timeout 150s;
+        proxy_buffering off;
+    }
+
+    location ~ ^/(?:api|oauth|v1|mcp)(?:/|$) {
+        proxy_pass http://monkeyai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $monkeyai_forwarded_proto;
+        proxy_buffering off;
+    }
+
+    location = /.well-known/oauth-authorization-server {
+        proxy_pass http://monkeyai_backend;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $monkeyai_forwarded_proto;
+    }
+
+    location / {
+        proxy_pass http://monkeyai_admin;
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/monkeycode/monkeyai-nginx:v26121502@sha256:de6d9df24b3921a6faad5ab0449b38265a0bd2af45eede2af8ccb6fd671c0c10
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: 'Live Sealos tuning on 2026-12-23: 200m / 256Mi throttled at 12/39 (30.77%) CFS periods during cold start; 500m / 128Mi (requests 50m / 12Mi) passed with 1/19 (5.26%) throttling, 20.11MiB memory, zero OOM kills, and zero restarts.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/monkeycode/monkeyai-nginx:v26121502@sha256:de6d9df24b3921a6faad5ab0449b38265a0bd2af45eede2af8ccb6fd671c0c10
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: MONKEYAI_TLS_ENABLED
+              value: 'false'
+            - name: MONKEYAI_AUTO_TLS_ENABLED
+              value: 'false'
+            - name: MONKEYAI_PUBLIC_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/nginx/nginx.conf
+              subPath: vn-etcvn-nginxvn-nginxvn-conf
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/nginx/monkeyai/app.conf
+              subPath: vn-etcvn-nginxvn-monkeyaivn-appvn-conf
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/monkeyai/logo.png
+  name: MonkeyAI
+  type: link

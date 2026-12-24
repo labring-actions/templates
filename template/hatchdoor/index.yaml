@@ -1,0 +1,352 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: hatchdoor
+spec:
+  title: Hatchdoor
+  url: https://hatchdoor.battercloud.cc
+  gitRepo: https://github.com/BatterWorks/Hatchdoor
+  author: Sealos
+  description: Self-hosted Markdown vault server with a web UI and MCP for AI agents.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/hatchdoor/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/hatchdoor/logo.svg
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/hatchdoor/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+    - ai
+  defaults:
+    app_name:
+      type: string
+      value: hatchdoor-${{ random(8) }}
+    app_host:
+      type: string
+      value: hatchdoor-${{ random(8) }}
+  inputs:
+    web_bearer_token:
+      description: Bearer token required by the browser and HTTP API. Use at least 32 characters and keep it secret.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 自托管 Markdown 知识库服务器，提供网页界面和面向 AI 智能体的 MCP 接口。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/hatchdoor/README_zh.md
+      inputs:
+        web_bearer_token:
+          description: 浏览器和 HTTP API 使用的 Bearer 令牌。至少 32 个字符，请妥善保管。
+          type: string
+          required: true
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-optvn-hatchdoorvn-selectvn-modelvn-sh: |
+    set -eu
+    base="https://hf-mirror.com/nomic-ai/nomic-embed-text-v1.5/resolve/e9b6763023c676ca8431644204f50c2b100d9aab"
+    out="/models/nomic-embed-text-v1.5/models--nomic-ai--nomic-embed-text-v1.5/snapshots/e9b6763023c676ca8431644204f50c2b100d9aab"
+    mkdir -p "$out/onnx"
+    fetch() {
+      file="$1"
+      sha="$2"
+      target="$out/$file"
+      if [ -f "$target" ] && [ "$(sha256sum "$target" | cut -d" " -f1)" = "$sha" ]; then
+        return 0
+      fi
+      tmp="$target.part"
+      wget -q -T 60 -O "$tmp" "$base/$file"
+      actual="$(sha256sum "$tmp" | cut -d" " -f1)"
+      if [ "$actual" != "$sha" ]; then
+        rm -f "$tmp"
+        echo "checksum mismatch for $file" >&2
+        exit 1
+      fi
+      mv "$tmp" "$target"
+    }
+    fetch config.json 9ab00bd92cee80a569f708140b7b6c1661a65891ff3765b1519e181ba2f2c92b
+    fetch special_tokens_map.json 5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a
+    fetch tokenizer.json d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66
+    fetch tokenizer_config.json d7e0000bcc80134debd2222220427e6bf5fa20a669f40a0d0d1409cc18e0a9bc
+    fetch onnx/model.onnx 147d5aa88c2101237358e17796cf3a227cead1ec304ec34b465bb08e9d952965
+    printf '{"selected":"nomic"}\n' > /models/selection.json.tmp
+    mv /models/selection.json.tmp /models/selection.json
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: docker.io/battermanz/hatchdoor:2.10.3@sha256:3d896064c64032ab79b0a64732b3894ab6705f67af8d6b2b08138c181647e110
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/BatterWorks/Hatchdoor/blob/v2.10.3/docker-compose.yml
+    docker-to-sealos.resource-override-source: "Sealos live tuning on 2026-12-18: 1 CPU / 512Mi failed during cold model load and entered CrashLoopBackOff; 1 CPU / 1024Mi passed one run but another cold start was OOMKilled with exit 137; 1 CPU / 2048Mi passed cold start, note create/read/update, keyword and semantic search, settings, missing-route checks, Pod restart persistence, and a 65-second stability window with 859.82Mi peak memory, 0 restarts, and 0 OOM kills. prepare-model completed once at 1 CPU / 512Mi with 100m / 51Mi requests."
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 180
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: prepare-model
+          image: public.ecr.aws/docker/library/alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command:
+            - /bin/sh
+            - /opt/sealos/select-model.sh
+          resources:
+            requests:
+              cpu: 100m
+              memory: 51Mi
+            limits:
+              cpu: 1
+              memory: 512Mi
+          volumeMounts:
+            - name: vn-models
+              mountPath: /models
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/sealos/select-model.sh
+              subPath: vn-optvn-hatchdoorvn-selectvn-modelvn-sh
+              readOnly: true
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: docker.io/battermanz/hatchdoor:2.10.3@sha256:3d896064c64032ab79b0a64732b3894ab6705f67af8d6b2b08138c181647e110
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: '42824'
+            - name: VAULT_PATH
+              value: /data/vault
+            - name: HATCHDOOR_CACHE_DB
+              value: /data/cache/hatchdoor-cache.sqlite3
+            - name: HATCHDOOR_WEB_BEARER_TOKEN
+              value: ${{ inputs.web_bearer_token }}
+            - name: HATCHDOOR_DEMO_MODE
+              value: 'false'
+            - name: HATCHDOOR_MCP_ENABLED
+              value: 'false'
+            - name: HF_ENDPOINT
+              value: https://hf-mirror.com
+            - name: ORT_DISABLE_TELEMETRY
+              value: '1'
+            - name: TZ
+              value: UTC
+          ports:
+            - name: http
+              containerPort: 42824
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 204Mi
+            limits:
+              cpu: 1
+              memory: 2048Mi
+          volumeMounts:
+            - name: vn-datavn-vault
+              mountPath: /data/vault
+            - name: vn-datavn-cache
+              mountPath: /data/cache
+            - name: vn-datavn-state
+              mountPath: /data/state
+            - name: vn-models
+              mountPath: /models
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-datavn-vault
+        annotations:
+          path: /data/vault
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+    - metadata:
+        name: vn-datavn-cache
+        annotations:
+          path: /data/cache
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+    - metadata:
+        name: vn-datavn-state
+        annotations:
+          path: /data/state
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+    - metadata:
+        name: vn-models
+        annotations:
+          path: /models
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/hatchdoor/logo.svg
+  name: Hatchdoor
+  type: link

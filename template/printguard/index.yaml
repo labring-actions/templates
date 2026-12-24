@@ -1,0 +1,291 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: printguard
+spec:
+  title: PrintGuard
+  url: https://github.com/oliverbravery/PrintGuard
+  gitRepo: https://github.com/oliverbravery/PrintGuard
+  author: oliverbravery
+  description: Self-hosted 3D print failure detection hub with bundled MediaMTX streaming, camera monitoring, alerts, and plugin support, protected by a Caddy basic-auth proxy.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/printguard/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/printguard/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/printguard/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: printguard-${{ random(8) }}
+    app_host:
+      type: string
+      value: printguard-${{ random(8) }}
+  inputs:
+    admin_username:
+      description: Username for the HTTP Basic Auth proxy protecting the PrintGuard dashboard and API.
+      type: string
+      required: false
+      default: admin
+    admin_password:
+      description: Required password for the HTTP Basic Auth proxy protecting the PrintGuard dashboard and API.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 可自托管的 3D 打印故障检测中心，内置 MediaMTX 视频流、摄像头监控、告警与插件支持，并通过 Caddy 基础认证代理保护公网访问。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/printguard/README_zh.md
+      inputs:
+        admin_username:
+          description: 保护 PrintGuard 仪表盘与 API 的 HTTP Basic Auth 代理用户名。
+        admin_password:
+          description: 必填密码，用于保护 PrintGuard 仪表盘与 API 的 HTTP Basic Auth 代理。
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-etcvn-caddyvn-caddyfile: |
+    {
+      admin off
+    }
+    :8080 {
+      handle /api/health {
+        reverse_proxy 127.0.0.1:8000 {
+          header_up Host 127.0.0.1:8000
+        }
+      }
+      handle {
+        basic_auth {
+          {$ADMIN_USERNAME} {$ADMIN_PASSWORD_HASH}
+        }
+        reverse_proxy 127.0.0.1:8000
+      }
+    }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/oliverbravery/printguard:3.1.1@sha256:ffb581cf5dd75be8845d26efa4f43daf0c1fd2984dc76486519e681fbad51141
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/oliverbravery/PrintGuard/blob/main/docker-compose.yaml
+    docker-to-sealos.resource-override-source: 'Live Sealos tuning on 2026-12-23: PrintGuard at 1 CPU / 512Mi (100m / 51Mi requests, 256Mi / 1Gi ephemeral-storage) held 196.9-198.3MiB steady memory with 35/402 (8.7%) cold-start LiteRT benchmark throttling and 0 new throttled periods. auth-proxy (500m / 128Mi) held 11.8-11.9MiB with 80/154 startup bcrypt throttling and 0 new throttled periods, zero OOM kills, and zero restarts.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/oliverbravery/printguard:3.1.1@sha256:ffb581cf5dd75be8845d26efa4f43daf0c1fd2984dc76486519e681fbad51141
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PORT
+              value: '8000'
+            - name: DATA_DIR
+              value: /data
+            - name: PRINTGUARD_CAMERAS
+              value: 'off'
+            - name: PRINTGUARD_ORIGINS
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+          ports:
+            - name: app
+              containerPort: 8000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: app
+              httpHeaders:
+                - name: Host
+                  value: 127.0.0.1:8000
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: app
+              httpHeaders:
+                - name: Host
+                  value: 127.0.0.1:8000
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: app
+              httpHeaders:
+                - name: Host
+                  value: 127.0.0.1:8000
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 51Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: 1
+              memory: 512Mi
+              ephemeral-storage: 1Gi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+        - name: auth-proxy
+          image: docker.io/library/caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - ADMIN_PASSWORD_HASH="$(caddy hash-password --plaintext "$ADMIN_PASSWORD")" exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+          env:
+            - name: ADMIN_USERNAME
+              value: '${{ inputs.admin_username }}'
+            - name: ADMIN_PASSWORD
+              value: '${{ inputs.admin_password }}'
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 12Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          volumeMounts:
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /etc/caddy/Caddyfile
+              subPath: vn-etcvn-caddyvn-caddyfile
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/printguard/logo.png
+  name: PrintGuard
+  type: link

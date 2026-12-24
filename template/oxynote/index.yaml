@@ -1,0 +1,212 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: oxynote
+spec:
+  title: Oxynote
+  url: https://oxynote.io/
+  gitRepo: https://github.com/oxynote/oxynote
+  author: Sealos
+  description: Self-hosted technical wiki with live Prometheus, Loki, and SQL charts embedded in the pages that explain them.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/oxynote/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/oxynote/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/oxynote/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+    - monitor
+  defaults:
+    app_name:
+      type: string
+      value: oxynote-${{ random(8) }}
+    app_host:
+      type: string
+      value: oxynote-${{ random(8) }}
+  i18n:
+    zh:
+      description: 自托管技术 Wiki，可在说明页面中嵌入 Prometheus、Loki 和 SQL 实时图表。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/oxynote/README_zh.md
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/oxynote/oxynote:0.13.1@sha256:c0c79f46ca5bc0a15c9951cc4086f13ea902434ab1bd3f14bc698e8ad48db2b7
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/oxynote/oxynote/blob/main/helm/templates/statefulset.yaml
+    docker-to-sealos.resource-override-source: 'Live Sealos validation 2026-12-11: fresh 512Mi boot, login, page create/edit, reload, and Pod replacement; 246-325Mi RSS, 54m idle to 773m editing CPU, zero restarts.'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/oxynote/oxynote:0.13.1@sha256:c0c79f46ca5bc0a15c9951cc4086f13ea902434ab1bd3f14bc698e8ad48db2b7
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: OXYNOTE_PUBLIC_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: TZ
+              value: Asia/Shanghai
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            exec:
+              command:
+                - /usr/bin/node
+                - /oxynote/prod/healthcheck.mjs
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command:
+                - /usr/bin/node
+                - /oxynote/prod/healthcheck.mjs
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /auth-realtime/api/auth-config
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 100m
+              ephemeral-storage: 1Gi
+              memory: 51Mi
+            limits:
+              cpu: '1'
+              ephemeral-storage: 2Gi
+              memory: 512Mi
+          volumeMounts:
+            - name: vn-oxynotevn-data
+              mountPath: /oxynote/data
+            - name: vn-oxynotevn-data
+              mountPath: /tmp
+              subPath: tmp
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-oxynotevn-data
+        annotations:
+          path: /oxynote/data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/oxynote/logo.png
+  name: Oxynote
+  type: link

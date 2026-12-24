@@ -1,0 +1,218 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: geolibre
+spec:
+  title: GeoLibre
+  url: https://geolibre.app
+  gitRepo: https://github.com/opengeos/GeoLibre
+  author: Sealos
+  description: Self-hosted cloud-native GIS workspace for browser-based geospatial visualization, conversion, analysis, and project files.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/geolibre/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/geolibre/logo.png
+  screenshots:
+  - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/geolibre/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+  - tool
+  defaults:
+    app_name:
+      type: string
+      value: geolibre-${{ random(8) }}
+    app_host:
+      type: string
+      value: geolibre-${{ random(8) }}
+  inputs:
+    auth_username:
+      description: Username for the GeoLibre HTTP Basic Auth prompt. It cannot contain a colon, a newline, or start with a hash character.
+      type: string
+      default: 'admin'
+      required: true
+    auth_password:
+      description: Password for the GeoLibre HTTP Basic Auth prompt. It cannot contain a newline or carriage return.
+      type: string
+      required: true
+  i18n:
+    zh:
+      description: 自托管的云原生 GIS 工作区，可在浏览器中可视化、转换、分析和保存地理空间项目。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/geolibre/README_zh.md
+      inputs:
+        auth_username:
+          description: GeoLibre HTTP Basic Auth 登录用户名，不能包含冒号、换行符或以井号开头。
+        auth_password:
+          description: GeoLibre HTTP Basic Auth 登录密码，不能包含换行符或回车符。
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/opengeos/geolibre@sha256:cc7982c588fc9c278a15ebcb0f032f11129b1e9a9c5db1532c3781ad54e66913
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.resource-override-source: https://raw.githubusercontent.com/opengeos/GeoLibre/main/Dockerfile
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+      - name: ${{ defaults.app_name }}
+        image: ghcr.io/opengeos/geolibre@sha256:cc7982c588fc9c278a15ebcb0f032f11129b1e9a9c5db1532c3781ad54e66913
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: GEOLIBRE_AUTH_USER
+          value: ${{ inputs.auth_username }}
+        - name: GEOLIBRE_AUTH_PASSWORD
+          value: ${{ inputs.auth_password }}
+        - name: GEOLIBRE_SHARE_URL
+          value: 'off'
+        - name: GEOLIBRE_PROJECT_STORAGE
+          value: 'local'
+        - name: GEOLIBRE_COLLAB_URL
+          value: ''
+        - name: GEOLIBRE_GEOLENS_URL
+          value: 'off'
+        - name: GEOLIBRE_CONVERSION_ROOTS
+          value: /data
+        - name: TZ
+          value: Asia/Shanghai
+        ports:
+        - name: http
+          containerPort: 80
+          protocol: TCP
+        resources:
+          requests:
+            cpu: 200m
+            memory: 51Mi
+          limits:
+            cpu: 2
+            memory: 512Mi
+        startupProbe:
+          httpGet:
+            path: /healthz
+            port: http
+            scheme: HTTP
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 30
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+            scheme: HTTP
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+            scheme: HTTP
+          periodSeconds: 20
+          timeoutSeconds: 3
+          failureThreshold: 3
+        volumeMounts:
+        - name: vn-data
+          mountPath: /data
+  serviceName: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+  - metadata:
+      name: vn-data
+      annotations:
+        path: /data
+        value: '1'
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+    protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+  - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+    http:
+      paths:
+      - pathType: Prefix
+        path: /
+        backend:
+          service:
+            name: ${{ defaults.app_name }}
+            port:
+              number: 80
+  tls:
+  - hosts:
+    - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+    secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/geolibre/logo.png
+  name: GeoLibre
+  type: link
