@@ -1,0 +1,270 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: tapo-uploader
+spec:
+  title: tapo-uploader
+  url: https://luigiellebalotta.github.io/tapo-uploader/
+  gitRepo: https://github.com/LuigiElleBalotta/tapo-uploader
+  author: LuigiElleBalotta
+  description: Self-hosted multi-account web app that records Tapo cameras on motion (RTSP + ONVIF + ffmpeg) and stores clips locally or on YouTube, OneDrive, WebDAV, or rclone.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/tapo-uploader/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/tapo-uploader/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/tapo-uploader/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - tool
+    - storage
+  defaults:
+    app_name:
+      type: string
+      value: tapo-uploader-${{ random(8) }}
+    app_host:
+      type: string
+      value: tapo-uploader-${{ random(8) }}
+    secret_key:
+      type: string
+      value: ${{ random(64) }}
+    admin_password:
+      type: string
+      value: ${{ random(24) }}
+  i18n:
+    zh:
+      description: 自托管多用户摄像头录像 Web 应用，基于 RTSP、ONVIF 与 ffmpeg 实现移动侦测录像，并支持本地磁盘、YouTube、OneDrive、WebDAV 与 rclone 存储。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/tapo-uploader/README_zh.md
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+data:
+  vn-optvn-tapovn-startvn-sh: |
+    #!/bin/sh
+    set -eu
+    mkdir -p /data/videos
+    export ENCRYPTION_KEY="$(cat /data/.fernet_key)"
+    exec python -u -m tapo_web run
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/luigiellebalotta/tapo-uploader:sha-4b45466@sha256:a5488aed6ab579b632e1cfdac7ed9331358c68554c772ae39fe97475f1e1a730
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+    docker-to-sealos.runtime-source: https://github.com/LuigiElleBalotta/tapo-uploader/blob/main/Dockerfile
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        - name: init-key
+          image: ghcr.io/luigiellebalotta/tapo-uploader:sha-4b45466@sha256:a5488aed6ab579b632e1cfdac7ed9331358c68554c772ae39fe97475f1e1a730
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -c
+            - "import os; from pathlib import Path; from tapo_web.crypto import Vault; os.makedirs('/data/videos', exist_ok=True); p=Path('/data/.fernet_key'); p.exists() or (p.write_text(Vault.generate_key()), os.chmod(p, 0o600))"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 25Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/luigiellebalotta/tapo-uploader:sha-4b45466@sha256:a5488aed6ab579b632e1cfdac7ed9331358c68554c772ae39fe97475f1e1a730
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - exec sh /opt/tapo/start.sh
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: PYTHONUNBUFFERED
+              value: '1'
+            - name: DATA_DIR
+              value: /data
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: '8080'
+            - name: MULTIUSER
+              value: '1'
+            - name: LOCAL_LOGIN
+              value: 'true'
+            - name: TRUSTED_PROXY_HOPS
+              value: '1'
+            - name: PUBLIC_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: SECRET_KEY
+              value: ${{ defaults.secret_key }}
+            - name: ADMIN_USERNAME
+              value: admin
+            - name: ADMIN_PASSWORD
+              value: ${{ defaults.admin_password }}
+            - name: STORAGE
+              value: local
+            - name: STORAGE_LOCAL_ROOT
+              value: /data/videos
+            - name: STORAGE_ALLOWED
+              value: local,webdav,youtube,onedrive
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 12Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: '1'
+              memory: 128Mi
+              ephemeral-storage: 512Mi
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+            - name: ${{ defaults.app_name }}-cm
+              mountPath: /opt/tapo/start.sh
+              subPath: vn-optvn-tapovn-startvn-sh
+              readOnly: true
+      volumes:
+        - name: ${{ defaults.app_name }}-cm
+          configMap:
+            name: ${{ defaults.app_name }}
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-data
+        annotations:
+          path: /data
+          value: '1'
+        labels:
+          app: ${{ defaults.app_name }}
+          cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/tapo-uploader/logo.png
+  name: tapo-uploader
+  type: link
