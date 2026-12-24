@@ -41,7 +41,7 @@ MonkeyAI 将日常办公、代码研发与设计创作整合进同一个团队�
 
 **架构组件：**
 
-- **Template CR（`Template/monkeyai`）**：声明标题 `MonkeyAI`、官网地址、Git 仓库、作者 `chaitin`、双语描述与 README 链接、方形 PNG 图标、官网截图、`ai` 与 `tool` 分类、自动生成的 `app_name`/`app_host`/`rustfs_access_key`/`rustfs_secret_key`、必填项 `admin_email` 与 `admin_password`，以及可选开关 `enable_s3_storage`。
+- **Template CR（`Template/monkeyai`）**：声明英文标题 `MonkeyAI`、中文标题 `百智办公`、官网地址、Git 仓库、作者 `chaitin`、双语描述与 README 链接、方形 PNG 图标、官网截图、`ai` 与 `tool` 分类、自动生成的 `app_name`/`app_host`/`rustfs_access_key`/`rustfs_secret_key`、必填项 `admin_email` 与 `admin_password`，以及可选开关 `enable_s3_storage`。
 - **条件对象存储（`enable_s3_storage`）**：设为 `true` 时创建私有 Sealos `ObjectStorageBucket`（`${{ defaults.app_name }}`）；设为 `false` 时部署 `rustfs:v1.0.0-rc.5` StatefulSet 与 ClusterIP Service（`${{ defaults.app_name }}-rustfs`，端口 `9000`），挂载 `1Gi` `ReadWriteOnce` 卷至 `/data`，日志写入 `/tmp/rustfs-logs`。
 - **PostgreSQL RBAC 与 KubeBlocks 集群（`${{ defaults.app_name }}-pg`）**：创建 ServiceAccount、Role、RoleBinding 与单副本 KubeBlocks `postgresql-16.4.0` 集群，挂载 `kubeblocks.io/extra-env: '{"KB_EMBEDDED_PGVECTOR":"on"}'` 与 `1Gi` `openebs-backup` 存储卷。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：以 UID/GID `70:70` 运行 `postgres:16.4-alpine`，等待 PostgreSQL 就绪，幂等创建 `monkeyai` 数据库并执行 `CREATE EXTENSION IF NOT EXISTS vector;`。
