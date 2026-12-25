@@ -70,7 +70,7 @@ Use this section order:
 10. `## 故障排查`
 11. `## 许可证`
 
-Use the same App Store slug and `https://sealos.io/products/app-store/<slug>` in the Chinese README.
+Use the same App Store slug and `https://sealos.cn/products/app-store/<slug>` in the Chinese README.
 Preserve Markdown structure, tables, code blocks, and URLs.
 
 `## 实现细节` uses `**架构组件：**`, `**配置：**`, and `**资源分配：**` with the same content and resource table as the English README.
@@ -96,5 +96,5 @@ Preserve Markdown structure, tables, code blocks, and URLs.
 - `Troubleshooting` contains at least two concrete failure modes
 - Deployment Guide step 1 starts from the template page
 - App Store slug matches `metadata.name`
-- Chinese README uses `https://sealos.io`
+- Chinese README uses `https://sealos.cn`
 - Screenshot references align with `website-screenshot.webp`
