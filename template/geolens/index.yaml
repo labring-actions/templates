@@ -1,0 +1,872 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: geolens
+spec:
+  title: GeoLens
+  url: https://getgeolens.com
+  gitRepo: https://github.com/geolens-io/geolens
+  author: Sealos
+  description: Self-hosted geospatial data catalog with maps, stories, dashboards, OGC API, and STAC backed by PostGIS and pgvector.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/geolens/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/geolens/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/geolens/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - database
+    - tool
+  defaults:
+    app_host:
+      type: string
+      value: geolens-${{ random(8) }}
+    app_name:
+      type: string
+      value: geolens-${{ random(8) }}
+    jwt_secret_key:
+      type: string
+      value: ${{ random(48) }}
+    admin_password:
+      type: string
+      value: ${{ random(24) }}
+  inputs:
+    admin_username:
+      description: 'Initial administrator username created on first startup.'
+      type: string
+      default: 'admin'
+      required: true
+    enable_s3_storage:
+      description: 'Store geospatial datasets and artifacts in a private Sealos ObjectStorageBucket. Disable to use local persistent volume storage at /app/staging.'
+      type: boolean
+      default: 'false'
+      required: false
+  i18n:
+    zh:
+      description: 自托管地理空间数据目录与地图/故事/看板平台，支持 OGC API 与 STAC，内置 PostGIS 与 pgvector。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/geolens/README_zh.md
+      inputs:
+        admin_username:
+          description: 首次启动创建的初始管理员用户名。
+        enable_s3_storage:
+          description: 使用私有 Sealos 对象存储桶存放地理空间数据与产物；关闭后使用本地 `/app/staging` 持久卷存储。
+---
+${{ if(inputs.enable_s3_storage === 'true') }}
+apiVersion: objectstorage.sealos.io/v1
+kind: ObjectStorageBucket
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  policy: private
+---
+${{ else() }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${{ defaults.app_name }}-local-storage
+  labels:
+    app: ${{ defaults.app_name }}-local-storage
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-local-storage
+data:
+  mode: local
+${{ endif() }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+  name: ${{ defaults.app_name }}-pg
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+  name: ${{ defaults.app_name }}-pg
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+  name: ${{ defaults.app_name }}-pg
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  componentSpecs:
+    - componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      name: postgresql
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+  terminationPolicy: Delete
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+  labels:
+    app: ${{ defaults.app_name }}-pg-init
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-pg-init
+spec:
+  backoffLimit: 5
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      containers:
+        - name: ${{ defaults.app_name }}-pg-init
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PG_DATABASE
+              value: geolens
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              until pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres >/dev/null 2>&1; do sleep 2; done
+              if ! psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='${PG_DATABASE}'" | grep -q 1; then
+                psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${PG_DATABASE}\";"
+              fi
+              psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_DATABASE" -v ON_ERROR_STOP=1 -c "SET pgaudit.log = 'none'; CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS unaccent; CREATE SCHEMA IF NOT EXISTS catalog; CREATE SCHEMA IF NOT EXISTS data;"
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-migrate
+  labels:
+    app: ${{ defaults.app_name }}-migrate
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-migrate
+spec:
+  backoffLimit: 5
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      initContainers:
+        - name: wait-for-db
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -c
+            - 'until psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d geolens -tAc "SELECT count(*) FROM pg_extension WHERE extname IN (''postgis'',''unaccent'')" 2>/dev/null | grep -qx 2; do sleep 2; done'
+      containers:
+        - name: ${{ defaults.app_name }}-migrate
+          image: ghcr.io/geolens-io/geolens-api:1.37.0@sha256:ae24a9ade3f8c169e0e4f56753c1842f067a59bc0c30e2b59a682de337e1534d
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - 'exec uv run --no-dev alembic upgrade heads'
+          resources:
+            limits:
+              cpu: 1
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 51Mi
+          env:
+            - name: PYTHONPATH
+              value: /app
+            - name: ENV_ONLY_CONFIG
+              value: 'false'
+            - name: POSTGRES_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: POSTGRES_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: POSTGRES_DB
+              value: geolens
+            - name: JWT_SECRET_KEY
+              value: ${{ defaults.jwt_secret_key }}
+            - name: HOME
+              value: /tmp
+            - name: UV_CACHE_DIR
+              value: /tmp/uv-cache
+            - name: GEOLENS_ADMIN_USERNAME
+              value: ${{ inputs.admin_username }}
+            - name: GEOLENS_ADMIN_PASSWORD
+              value: ${{ defaults.admin_password }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-api
+  annotations:
+    originImageName: ghcr.io/geolens-io/geolens-api:1.37.0@sha256:ae24a9ade3f8c169e0e4f56753c1842f067a59bc0c30e2b59a682de337e1534d
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}-api
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-api
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-api
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-api
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-api
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 1001
+        fsGroupChangePolicy: OnRootMismatch
+      initContainers:
+        - name: wait-for-migrations
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -c
+            - 'until psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d geolens -tAc "SELECT 1 FROM catalog.alembic_version WHERE version_num=''0113_users_case_insensitive_names''" 2>/dev/null | grep -q 1; do sleep 2; done'
+      containers:
+        - name: ${{ defaults.app_name }}-api
+          image: ghcr.io/geolens-io/geolens-api:1.37.0@sha256:ae24a9ade3f8c169e0e4f56753c1842f067a59bc0c30e2b59a682de337e1534d
+          imagePullPolicy: IfNotPresent
+          command:
+            - /app/scripts/api-entrypoint.sh
+            - sh
+            - -c
+            - 'exec uv run --no-dev uvicorn app.api.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips="*"'
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: PYTHONPATH
+              value: /app
+            - name: GEOLENS_API_RUN_MIGRATIONS
+              value: 'false'
+            - name: UVICORN_WORKERS
+              value: '1'
+            - name: UPLOAD_STAGING_DIR
+              value: /app/staging
+            - name: PUBLIC_APP_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: PUBLIC_API_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}/api
+            - name: TITILER_BASE_URL
+              value: http://127.0.0.1:8002
+            - name: REMOTE_RASTER_RELAY_BASE_URL
+              value: http://127.0.0.1:8000
+            - name: POSTGRES_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: POSTGRES_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: POSTGRES_DB
+              value: geolens
+            - name: JWT_SECRET_KEY
+              value: ${{ defaults.jwt_secret_key }}
+            - name: GEOLENS_ADMIN_USERNAME
+              value: ${{ inputs.admin_username }}
+            - name: GEOLENS_ADMIN_PASSWORD
+              value: ${{ defaults.admin_password }}
+            - name: GEOLENS_ADMIN_PASSWORD_GENERATED
+              value: 'false'
+            - name: REGISTRATION_ENABLED
+              value: 'false'
+            - name: PASSWORD_LOGIN_ENABLED
+              value: 'true'
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: STORAGE_PROVIDER
+              value: s3
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: S3_ENDPOINT
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: S3_PUBLIC_ENDPOINT
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: S3_ADDRESSING_STYLE
+              value: path
+            - name: S3_ALLOW_HTTP
+              value: 'false'
+            ${{ else() }}
+            - name: STORAGE_PROVIDER
+              value: local
+            ${{ endif() }}
+          resources:
+            limits:
+              cpu: 1
+              memory: 1024Mi
+            requests:
+              cpu: 100m
+              memory: 102Mi
+          startupProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          volumeMounts:
+            - name: vn-appvn-staging
+              mountPath: /app/staging
+        - name: worker
+          image: ghcr.io/geolens-io/geolens-api:1.37.0@sha256:ae24a9ade3f8c169e0e4f56753c1842f067a59bc0c30e2b59a682de337e1534d
+          imagePullPolicy: IfNotPresent
+          command:
+            - /app/scripts/worker-entrypoint.sh
+            - sh
+            - -c
+            - 'exec uv run --no-dev python -m app.worker'
+          ports:
+            - name: worker
+              containerPort: 8001
+          env:
+            - name: PYTHONPATH
+              value: /app
+            - name: UPLOAD_STAGING_DIR
+              value: /app/staging
+            - name: POSTGRES_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: POSTGRES_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: POSTGRES_DB
+              value: geolens
+            - name: JWT_SECRET_KEY
+              value: ${{ defaults.jwt_secret_key }}
+            - name: GEOLENS_ADMIN_USERNAME
+              value: ${{ inputs.admin_username }}
+            - name: GEOLENS_ADMIN_PASSWORD
+              value: ${{ defaults.admin_password }}
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: STORAGE_PROVIDER
+              value: s3
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: S3_ENDPOINT
+              value: https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key-${{ SEALOS_SERVICE_ACCOUNT }}-${{ defaults.app_name }}
+                  key: bucket
+            - name: S3_ADDRESSING_STYLE
+              value: path
+            - name: S3_ALLOW_HTTP
+              value: 'false'
+            ${{ else() }}
+            - name: STORAGE_PROVIDER
+              value: local
+            ${{ endif() }}
+          resources:
+            limits:
+              cpu: 1
+              memory: 1024Mi
+            requests:
+              cpu: 100m
+              memory: 102Mi
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: worker
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health/live
+              port: worker
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: worker
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          volumeMounts:
+            - name: vn-appvn-staging
+              mountPath: /app/staging
+        - name: titiler
+          image: ghcr.io/developmentseed/titiler:2.5.1@sha256:c71447aad4d9fe3ad3917863c840f619cf70ca0fc9df9307a59e1989807fa576
+          imagePullPolicy: IfNotPresent
+          command:
+            - uvicorn
+            - titiler.application.main:app
+            - --host
+            - 0.0.0.0
+            - --port
+            - '8002'
+            - --workers
+            - '1'
+          ports:
+            - name: titiler
+              containerPort: 8002
+          env:
+            - name: GDAL_CACHEMAX
+              value: '200'
+            - name: GDAL_DISABLE_READDIR_ON_OPEN
+              value: EMPTY_DIR
+            - name: CPL_VSIL_CURL_ALLOWED_EXTENSIONS
+              value: .tif,.tiff,.cog,.vrt
+            - name: GDAL_VRT_ENABLE_RAWRASTERBAND
+              value: 'NO'
+            - name: VSI_CACHE
+              value: 'TRUE'
+            - name: CPL_VSIL_CURL_CACHE_SIZE
+              value: '16777216'
+            - name: GDAL_HTTP_MERGE_CONSECUTIVE_RANGES
+              value: 'YES'
+            ${{ if(inputs.enable_s3_storage === 'true') }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: accessKey
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: secretKey
+            - name: BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: object-storage-key
+                  key: external
+            - name: AWS_S3_ENDPOINT
+              value: $(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)
+            - name: AWS_ACCESS_KEY_ID
+              value: $(S3_ACCESS_KEY_ID)
+            - name: AWS_SECRET_ACCESS_KEY
+              value: $(S3_SECRET_ACCESS_KEY)
+            - name: AWS_VIRTUAL_HOSTING
+              value: 'FALSE'
+            - name: AWS_DEFAULT_REGION
+              value: us-east-1
+            ${{ else() }}
+            - name: STORAGE_PROVIDER
+              value: local
+            ${{ endif() }}
+          resources:
+            limits:
+              cpu: 1
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 51Mi
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: titiler
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: titiler
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: titiler
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          volumeMounts:
+            - name: vn-appvn-staging
+              mountPath: /app/staging
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-appvn-staging
+        annotations:
+          path: /app/staging
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-api
+  labels:
+    app: ${{ defaults.app_name }}-api
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-api
+spec:
+  type: ClusterIP
+  selector:
+    app: ${{ defaults.app_name }}-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/geolens-io/geolens-frontend:1.37.0@sha256:23ae87e610d01382c8a2efa64f2479be4cf068dc57bb609851cc5b47ba72c8a0
+    deploy.cloud.sealos.io/minReplicas: '1'
+    deploy.cloud.sealos.io/maxReplicas: '1'
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/geolens-io/geolens-frontend:1.37.0@sha256:23ae87e610d01382c8a2efa64f2479be4cf068dc57bb609851cc5b47ba72c8a0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: API_UPSTREAM
+              value: http://${{ defaults.app_name }}-api.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8000
+            - name: API_BASE_URL
+              value: /api
+            - name: TILE_BASE_URL
+              value: /api
+            - name: PUBLIC_APP_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: CLIENT_MAX_BODY_SIZE
+              value: 32m
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  selector:
+    app: ${{ defaults.app_name }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8080
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/geolens/logo.png
+  name: GeoLens
+  type: link
