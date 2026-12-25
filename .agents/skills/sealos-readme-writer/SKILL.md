@@ -51,7 +51,7 @@ Use the matching Chinese order: `关于...托管`, `常见使用场景`, `...依
 - Mention the typical 2-3 minute deployment time.
 - Use the App Store slug from `index.yaml`.
 - Keep `README_zh.md` aligned with the English README and preserve Markdown structure, tables, code blocks, URLs, and the app store slug.
-- Use `https://sealos.io` for Sealos links in both README files in this repository.
+- Use `https://sealos.io` for Sealos links in `README.md`, and `https://sealos.cn` for Sealos links in `README_zh.md`.
 
 ## Validation
 
@@ -63,7 +63,7 @@ Use the matching Chinese order: `关于...托管`, `常见使用场景`, `...依
 - Check `Scaling` explains the replica model and resource adjustment path.
 - Check `Troubleshooting` contains at least two concrete failure modes.
 - Check `Deployment Guide` step 1 starts from the template page and includes `Deploy Now`.
-- Check `README_zh.md` uses the same app store slug and `https://sealos.io`.
+- Check `README_zh.md` uses the same app store slug and `https://sealos.cn`.
 - Check `README.md` and `README_zh.md` align with `index.yaml`.
 - Check both files against the two most recently merged README pairs and close every specificity gap.
 

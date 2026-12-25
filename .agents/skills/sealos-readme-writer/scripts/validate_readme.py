@@ -279,9 +279,9 @@ def validate_template(template_dir: Path) -> list[str]:
 
         deployment_section = section_text(chinese, chinese_headings, chinese_sequence[5])
         step1 = first_numbered_step(deployment_section)
-        expected_url = f"https://sealos.io/products/app-store/{slug}"
+        expected_url = f"https://sealos.cn/products/app-store/{slug}"
         if not step1 or expected_url not in step1 or ("Deploy Now" not in step1 and "立即部署" not in step1):
-            errors.append(f"{template_dir.name}: README_zh.md step 1 should open the template page and click Deploy Now")
+            errors.append(f"{template_dir.name}: README_zh.md step 1 should open the template page ({expected_url}) and click Deploy Now")
         if not re.search(r"2\s*-\s*3\s*(?:minutes|mins?|分钟)", deployment_section, re.I):
             errors.append(f"{template_dir.name}: README_zh.md should mention the typical 2-3 minute deployment time")
 
@@ -295,11 +295,13 @@ def validate_template(template_dir: Path) -> list[str]:
         if subheading_count(troubleshooting_section) < 2:
             errors.append(f"{template_dir.name}: README_zh.md 故障排查 should contain at least two failure modes")
 
-    expected_url = f"https://sealos.io/products/app-store/{slug}"
+    expected_url = f"https://sealos.cn/products/app-store/{slug}"
     if "sealos.run" in chinese:
-        errors.append(f"{template_dir.name}: README_zh.md should use https://sealos.io for Sealos links")
+        errors.append(f"{template_dir.name}: README_zh.md should use https://sealos.cn for Sealos links")
+    if "sealos.io/products/app-store/" in chinese:
+        errors.append(f"{template_dir.name}: README_zh.md should use https://sealos.cn for Sealos App Store links")
     if expected_url not in chinese:
-        errors.append(f"{template_dir.name}: README_zh.md should include the Sealos App Store slug")
+        errors.append(f"{template_dir.name}: README_zh.md should include the Sealos App Store slug ({expected_url})")
     if "website-screenshot.webp" not in chinese:
         errors.append(f"{template_dir.name}: README_zh.md should reference website-screenshot.webp")
 
