@@ -32,17 +32,17 @@ The template is self-contained and packages the AutoClip StatefulSet (with bundl
 
 **Architecture Components:**
 
-- **AutoClip StatefulSet**: Single replica running `ghcr.io/yangchuansheng/autoclip:v1.8.2` on port `8000` (`./docker-entrypoint.sh` -> `python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000`), serving both the built Vite Web UI and `/api/v1/*` backend API.
+- **AutoClip StatefulSet**: Single replica running `ghcr.io/yangchuansheng/autoclip:v1.8.2@sha256:233f7d26290c8bc91a6504690379e592cd340cbd6dbd30810490d0cd8fe828a2` on port `8000` (`./docker-entrypoint.sh` -> `python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000`), serving both the built Vite Web UI and `/api/v1/*` backend API.
 - **Data volume (`vn-appvn-data`)**: 1Gi ReadWriteOnce PVC mounted at `/app/data` for `autoclip.db` SQLite storage, project metadata, exported clips, and runtime caches.
 - **Logs volume (`vn-appvn-logs`)**: 1Gi ReadWriteOnce PVC mounted at `/app/logs` for backend logs.
 - **Uploads volume (`vn-appvn-uploads`)**: 1Gi ReadWriteOnce PVC mounted at `/app/uploads` for uploaded source videos.
 - **Service**: ClusterIP Service forwarding port `8000` to container port `http` (`8000`).
-- **Ingress**: Sealos-managed HTTPS host with `32m` proxy body limit and `300`-second read/send timeouts.
+- **Ingress**: Sealos-managed HTTPS host with unlimited request body size (`proxy-body-size: '0'`) for full-file video uploads and `600`-second read/send timeouts.
 - **App entry**: Opens AutoClip directly from Sealos Desktop.
 
 **Configuration:**
 
-- **Image**: `ghcr.io/yangchuansheng/autoclip:v1.8.2` (`linux/amd64` and `linux/arm64`)
+- **Image**: `ghcr.io/yangchuansheng/autoclip:v1.8.2@sha256:233f7d26290c8bc91a6504690379e592cd340cbd6dbd30810490d0cd8fe828a2` (`linux/amd64` and `linux/arm64`)
 - **Container port**: `8000` (`http`)
 - **Environment**: `ENVIRONMENT=production`, `DEBUG=false`, `LOG_LEVEL=INFO`, `TZ=Asia/Shanghai`, `AUTOCLIP_DATA_DIR=/app/data`
 - **Origin & Host protection**: `AUTOCLIP_ALLOWED_ORIGINS=https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}` and `AUTOCLIP_ALLOWED_HOSTS=${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}`
@@ -55,9 +55,9 @@ The template is self-contained and packages the AutoClip StatefulSet (with bundl
 
 | Component | CPU Request | CPU Limit | Memory Request | Memory Limit | Storage |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| AutoClip | 100m | 1 | 51Mi | 512Mi | 3 x 1Gi |
+| AutoClip | 200m | 2 | 204Mi | 2048Mi | 3 x 1Gi |
 
-Live validation on Sealos Cloud verified cold start, unauthenticated `401` enforcement, browser token unlock via `#autoclip_api_token`, Settings and Projects navigation, authenticated API probes (`200`), and a 60-second stability window with zero restarts; steady-state memory settled at ~132Mi (absorbing initial background runtime bursts up to ~253Mi with zero memory ceiling hits) and CPU throttling stayed at 0.32% under `1` CPU / `512Mi` limits (500m CPU throttled 53.8% and 256Mi hit memory reclaim limits).
+Live validation on Sealos Cloud verified cold start, unauthenticated `401` enforcement, browser token unlock via `#autoclip_api_token`, Settings and Projects navigation, authenticated API probes (`200`), a real 1080p-to-9:16 vertical FFmpeg transcode (`exit 0` in 20s with `memory.events max=0, oom=0`), and a 60-second stability window with zero restarts; steady-state idle memory sits at ~132Mi, whereas `512Mi` and `1024Mi` both OOM-killed (`exit 137`) during 1080p `libx264` transcoding.
 
 ## Why Deploy AutoClip on Sealos?
 
@@ -72,7 +72,7 @@ Sealos is an AI-assisted cloud operating system built on Kubernetes that unifies
 ## Deployment Guide
 
 1. Open the [AutoClip template](https://sealos.io/products/app-store/autoclip) and click **Deploy Now**.
-2. Confirm the generated application name, public domain, and default resource specification (`1` CPU / `512Mi` memory, three `1Gi` volumes), then start deployment.
+2. Confirm the generated application name, public domain, and default resource specification (`2` CPU / `2048Mi` memory, three `1Gi` volumes), then start deployment. If you plan to upload multi-hundred-MB or multi-GB source recordings, expand the `/app/uploads` and `/app/data` PVCs (for example to `10Gi-20Gi`) in Sealos Canvas right after deployment.
 3. Wait 2-3 minutes for the StatefulSet to become Ready, then inspect the running workload and environment variables in Sealos Canvas.
 4. Retrieve the auto-generated `AUTOCLIP_API_TOKEN` from the workload's Environment Variables panel in Sealos Canvas and open the public HTTPS URL.
 
@@ -98,9 +98,13 @@ Keep AutoClip at `1` replica because SQLite (`/app/data/autoclip.db`) and the th
 
 Verify the exact `AUTOCLIP_API_TOKEN` value in Sealos Canvas and confirm you opened the HTTPS address matching `AUTOCLIP_ALLOWED_ORIGINS` and `AUTOCLIP_ALLOWED_HOSTS`. Clear browser `sessionStorage` or revisit with `#autoclip_api_token=<token>` after rotating the token.
 
-### Video upload fails or exceeds body size / disk space
+### Custom domain returns HTTP 400 / 403 after binding in Sealos
 
-Default Ingress `proxy-body-size` is `32m` and each persistent volume starts at `1Gi`. For large local video uploads, raise `nginx.ingress.kubernetes.io/proxy-body-size` (or import via video URL) and expand the `/app/uploads` and `/app/data` volumes in Sealos Canvas.
+AutoClip enforces strict Host and Origin allowlists (`AUTOCLIP_ALLOWED_HOSTS` and `AUTOCLIP_ALLOWED_ORIGINS`) pinned to the default Sealos domain. When binding a custom domain in Sealos Canvas, append the custom hostname to `AUTOCLIP_ALLOWED_HOSTS` (comma-separated) and `https://<custom-domain>` to `AUTOCLIP_ALLOWED_ORIGINS`, then restart the StatefulSet.
+
+### Video upload fails due to disk space or slow connection
+
+The Ingress allows unlimited upload body size (`proxy-body-size: '0'`) with `600`-second timeouts, while each initial PVC starts at `1Gi` per Sealos template defaults. Before uploading long recordings, expand `/app/uploads` and `/app/data` (e.g., `10Gi-20Gi`) in Sealos Canvas, or raise the Ingress timeouts for very slow links.
 
 ### Highlight generation fails before clipping starts
 

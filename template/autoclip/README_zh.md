@@ -32,17 +32,17 @@ AutoClip 在 `8000` 端口统一提供 Web UI 与 FastAPI 后端，单容器内�
 
 **架构组件：**
 
-- **AutoClip StatefulSet**：单副本运行 `ghcr.io/yangchuansheng/autoclip:v1.8.2`，监听 `8000` 端口（`./docker-entrypoint.sh` -> `python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000`），同时提供构建好的前端 Web UI 与 `/api/v1/*` 接口。
+- **AutoClip StatefulSet**：单副本运行 `ghcr.io/yangchuansheng/autoclip:v1.8.2@sha256:233f7d26290c8bc91a6504690379e592cd340cbd6dbd30810490d0cd8fe828a2`，监听 `8000` 端口（`./docker-entrypoint.sh` -> `python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000`），同时提供构建好的前端 Web UI 与 `/api/v1/*` 接口。
 - **数据卷（`vn-appvn-data`）**：1Gi ReadWriteOnce 持久卷挂载至 `/app/data`，保存 `autoclip.db`、项目信息、成片输出与运行时缓存。
 - **日志卷（`vn-appvn-logs`）**：1Gi ReadWriteOnce 持久卷挂载至 `/app/logs`，保存后端运行日志。
 - **上传卷（`vn-appvn-uploads`）**：1Gi ReadWriteOnce 持久卷挂载至 `/app/uploads`，保存上传的原始视频素材。
 - **Service**：ClusterIP Service，将 `8000` 端口转发到容器 `http`（`8000`）端口。
-- **Ingress**：Sealos 托管的 HTTPS 域名，配置 `32m` 请求体上限与 `300` 秒读写超时。
+- **Ingress**：Sealos 托管的 HTTPS 域名，配置不限请求体上限（`proxy-body-size: '0'`）以支持整文件视频上传，读写超时均为 `600` 秒。
 - **App 入口**：从 Sealos 桌面一键打开 AutoClip。
 
 **配置：**
 
-- **镜像**：`ghcr.io/yangchuansheng/autoclip:v1.8.2`（支持 `linux/amd64` 与 `linux/arm64`）
+- **镜像**：`ghcr.io/yangchuansheng/autoclip:v1.8.2@sha256:233f7d26290c8bc91a6504690379e592cd340cbd6dbd30810490d0cd8fe828a2`（支持 `linux/amd64` 与 `linux/arm64`）
 - **容器端口**：`8000`（`http`）
 - **运行环境**：`ENVIRONMENT=production`、`DEBUG=false`、`LOG_LEVEL=INFO`、`TZ=Asia/Shanghai`、`AUTOCLIP_DATA_DIR=/app/data`
 - **来源与 Host 校验**：自动注入 `AUTOCLIP_ALLOWED_ORIGINS=https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}` 与 `AUTOCLIP_ALLOWED_HOSTS=${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}`
@@ -55,9 +55,9 @@ AutoClip 在 `8000` 端口统一提供 Web UI 与 FastAPI 后端，单容器内�
 
 | 组件 | CPU 请求 | CPU 限制 | 内存请求 | 内存限制 | 存储 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| AutoClip | 100m | 1 | 51Mi | 512Mi | 3 x 1Gi |
+| AutoClip | 200m | 2 | 204Mi | 2048Mi | 3 x 1Gi |
 
-在 Sealos Cloud 线上实测通过了冷启动、未授权 `401` 拦截、浏览器 `#autoclip_api_token` 解锁、设置页与项目页切换、鉴权 API 探测（`200`）以及 60 秒稳定性观察，Pod 重启次数为 0；在 `1` 核 / `512Mi` 规格下稳态内存约 132Mi（可平稳承载首次后台运行时初始化约 253Mi 峰值且无内存触顶），CPU 节流率为 0.32%（500m CPU 冷启动节流达 53.8%，256Mi 内存曾触发 28 次上限回收）。
+在 Sealos Cloud 线上实测通过了冷启动、未授权 `401` 拦截、浏览器 `#autoclip_api_token` 解锁、设置页与项目页切换、鉴权 API 探测（`200`）、真实 1080p 转 9:16 竖屏 FFmpeg 转码（20 秒完成，`memory.events max=0, oom=0`）以及 60 秒稳定性观察，Pod 重启次数为 0；空闲稳态内存约 132Mi，而 `512Mi` 与 `1024Mi` 在 1080p `libx264` 转码时均触发 OOMKill（`exit 137`）。
 
 ## 为什么在 Sealos 上部署 AutoClip？
 
@@ -72,7 +72,7 @@ Sealos 是构建在 Kubernetes 之上的 AI 辅助云操作系统，将容器部
 ## 部署指南
 
 1. 打开 [AutoClip 模板](https://sealos.cn/products/app-store/autoclip)，点击 **立即部署**（Deploy Now）。
-2. 确认自动生成的应用名称、公网域名与默认资源规格（`1` 核 CPU / `512Mi` 内存、三块 `1Gi` 卷），开始部署。
+2. 确认自动生成的应用名称、公网域名与默认资源规格（`2` 核 CPU / `2048Mi` 内存、三块 `1Gi` 卷），开始部署。若需上传数百 MB 或 GB 级长视频录像，部署后请在 Sealos Canvas 存储面板提前将 `/app/uploads` 与 `/app/data` 扩容至 `10Gi-20Gi`。
 3. 等待 2-3 分钟完成部署，随后在 Sealos Canvas 中查看 StatefulSet 状态与环境变量。
 4. 在 Sealos Canvas 应用详情的环境变量列表中获取自动生成的 `AUTOCLIP_API_TOKEN`，再打开公网 HTTPS 地址。
 
@@ -98,9 +98,13 @@ AutoClip 在公网环境下通过 `AUTOCLIP_API_TOKEN` 保护全部非健康检�
 
 核对 Sealos Canvas 中当前的 `AUTOCLIP_API_TOKEN`，并确认浏览器访问的 HTTPS 域名与 `AUTOCLIP_ALLOWED_ORIGINS`、`AUTOCLIP_ALLOWED_HOSTS` 一致。更换令牌后可清空浏览器 `sessionStorage` 或通过 `#autoclip_api_token=<token>` 重新进入。
 
-### 本地上传视频失败或空间不足
+### 绑定自定义域名后接口返回 HTTP 400 / 403
 
-默认 Ingress `proxy-body-size` 为 `32m`，每块持久卷初始容量为 `1Gi`。上传大体积本地视频时，可在 Sealos Canvas 中调大 Ingress 请求体上限（或改用视频链接导入），并扩容 `/app/uploads` 与 `/app/data` 持久卷。
+AutoClip 默认将 `AUTOCLIP_ALLOWED_HOSTS` 与 `AUTOCLIP_ALLOWED_ORIGINS` 绑定到 Sealos 生成的公网域名。绑定自定义域名后，请在 Sealos Canvas 中将自定义主机名以逗号追加到 `AUTOCLIP_ALLOWED_HOSTS`，并将 `https://<自定义域名>` 追加到 `AUTOCLIP_ALLOWED_ORIGINS`，随后重启 StatefulSet。
+
+### 本地上传视频失败或磁盘空间不足
+
+模板 Ingress 已放开请求体大小限制（`proxy-body-size: '0'`）并将超时提升至 `600` 秒，但按 Sealos 应用商店模板规范，每块持久卷初始为 `1Gi`。上传长视频前请先在 Sealos Canvas 将 `/app/uploads` 与 `/app/data` 扩容（例如 `10Gi-20Gi`），弱网超大文件可进一步调高 Ingress 超时。
 
 ### 点击生成成片报错或未产出片段
 
