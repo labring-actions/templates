@@ -1,0 +1,790 @@
+apiVersion: app.sealos.io/v1
+kind: Template
+metadata:
+  name: openmetadata
+spec:
+  title: OpenMetadata
+  url: https://open-metadata.org
+  gitRepo: https://github.com/open-metadata/OpenMetadata
+  author: Sealos
+  description: Open-source metadata platform for data discovery, lineage, data quality, observability, and governance with PostgreSQL and OpenSearch.
+  readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/openmetadata/README.md
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/openmetadata/logo.png
+  screenshots:
+    - https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/openmetadata/website-screenshot.webp
+  templateType: inline
+  locale: en
+  categories:
+    - database
+    - ai
+    - tool
+  defaults:
+    app_host:
+      type: string
+      value: openmetadata-${{ random(8) }}
+    app_name:
+      type: string
+      value: openmetadata-${{ random(8) }}
+    fernet_key:
+      type: string
+      value: ${{ base64(random(32)) }}
+  i18n:
+    zh:
+      description: 开源数据目录与元数据治理平台，支持数据发现、血缘追踪、数据质量、可观测性与治理，内置 PostgreSQL 与 OpenSearch。
+      readme: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/openmetadata/README_zh.md
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+  name: ${{ defaults.app_name }}-pg
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+  name: ${{ defaults.app_name }}-pg
+rules:
+  - apiGroups:
+      - '*'
+    resources:
+      - '*'
+    verbs:
+      - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/managed-by: kbcli
+  name: ${{ defaults.app_name }}-pg
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${{ defaults.app_name }}-pg
+subjects:
+  - kind: ServiceAccount
+    name: ${{ defaults.app_name }}-pg
+---
+apiVersion: apps.kubeblocks.io/v1alpha1
+kind: Cluster
+metadata:
+  name: ${{ defaults.app_name }}-pg
+  labels:
+    kb.io/database: postgresql-16.4.0
+    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
+    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
+    clusterdefinition.kubeblocks.io/name: postgresql
+    clusterversion.kubeblocks.io/name: postgresql-16.4.0
+spec:
+  affinity:
+    podAntiAffinity: Preferred
+    tenancy: SharedNode
+  clusterDefinitionRef: postgresql
+  clusterVersionRef: postgresql-16.4.0
+  componentSpecs:
+    - componentDefRef: postgresql
+      disableExporter: true
+      enabledLogs:
+        - running
+      name: postgresql
+      replicas: 1
+      resources:
+        limits:
+          cpu: 500m
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 51Mi
+      serviceAccountName: ${{ defaults.app_name }}-pg
+      switchPolicy:
+        type: Noop
+      volumeClaimTemplates:
+        - name: data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: openebs-backup
+  terminationPolicy: Delete
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-pg-init
+  labels:
+    app: ${{ defaults.app_name }}-pg-init
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  backoffLimit: 5
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      containers:
+        - name: pgsql-init
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: PG_DATABASE
+              value: openmetadata_db
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 90); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USERNAME" -d postgres >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+              pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USERNAME" -d postgres >/dev/null 2>&1
+              if ! psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USERNAME" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='openmetadata_db'" | grep -q 1; then
+                psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USERNAME" -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE "openmetadata_db";'
+              fi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${{ defaults.app_name }}-migrate
+  labels:
+    app: ${{ defaults.app_name }}-migrate
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  backoffLimit: 5
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-postgres
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 120); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USERNAME" -d openmetadata_db >/dev/null 2>&1; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "Timed out waiting for openmetadata_db" >&2
+              exit 1
+      containers:
+        - name: migrate
+          image: docker.io/openmetadata/server:2.1.2@sha256:0a9eebfc52f076373d3e4b2fb7cc9986b638f0ee3d75a2ef532ee3eee2ced515
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            limits:
+              cpu: 2
+              memory: 2048Mi
+            requests:
+              cpu: 200m
+              memory: 204Mi
+          env:
+            - name: OPENMETADATA_CLUSTER_NAME
+              value: openmetadata
+            - name: SERVER_PORT
+              value: '8585'
+            - name: SERVER_ADMIN_PORT
+              value: '8586'
+            - name: LOG_LEVEL
+              value: INFO
+            - name: MIGRATION_LIMIT_PARAM
+              value: '1200'
+            - name: JAVA_TOOL_OPTIONS
+              value: -Xms256m -Xmx768m
+            - name: DB_DRIVER_CLASS
+              value: org.postgresql.Driver
+            - name: DB_SCHEME
+              value: postgresql
+            - name: DB_PARAMS
+              value: sslmode=disable
+            - name: DB_USE_SSL
+              value: 'false'
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: DB_USER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: OM_DATABASE
+              value: openmetadata_db
+            - name: DB_CONNECTION_POOL_MAX_SIZE
+              value: '10'
+            - name: DB_CONNECTION_POOL_MIN_SIZE
+              value: '2'
+            - name: DB_CONNECTION_POOL_MIN_IDLE
+              value: '2'
+            - name: DB_CONNECTION_POOL_INITIAL_SIZE
+              value: '2'
+            - name: SEARCH_TYPE
+              value: opensearch
+            - name: ELASTICSEARCH_HOST
+              value: ${{ defaults.app_name }}-opensearch.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: ELASTICSEARCH_PORT
+              value: '9200'
+            - name: ELASTICSEARCH_SCHEME
+              value: http
+            - name: ELASTICSEARCH_CLUSTER_ALIAS
+              value: openmetadata
+            - name: PIPELINE_SERVICE_CLIENT_ENABLED
+              value: 'false'
+            - name: PIPELINE_SERVICE_CLIENT_CLASS_NAME
+              value: org.openmetadata.service.clients.pipeline.noop.NoopClient
+            - name: SERVER_HOST_API_URL
+              value: http://${{ defaults.app_name }}.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8585/api
+            - name: OPENMETADATA_SERVER_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: FERNET_KEY
+              value: ${{ defaults.fernet_key }}
+            - name: SECRET_MANAGER
+              value: db
+            - name: AUTHENTICATION_PROVIDER
+              value: basic
+            - name: AUTHENTICATION_ENABLE_SELF_SIGNUP
+              value: 'true'
+            - name: AUTHENTICATION_PUBLIC_KEYS
+              value: '["http://127.0.0.1:8585/api/v1/system/config/jwks"]'
+            - name: AUTHORIZER_ADMIN_PRINCIPALS
+              value: '[admin]'
+            - name: AUTHORIZER_PRINCIPAL_DOMAIN
+              value: open-metadata.org
+            - name: AUTHORIZER_ALLOWED_REGISTRATION_DOMAIN
+              value: '["all"]'
+            - name: AUTHORIZER_INGESTION_PRINCIPALS
+              value: '[ingestion-bot]'
+            - name: AUTHORIZER_ENABLE_SECURE_SOCKET
+              value: 'false'
+          command:
+            - /bin/bash
+            - -c
+            - ./bootstrap/openmetadata-ops.sh -d migrate --force
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-opensearch
+  annotations:
+    originImageName: docker.io/opensearchproject/opensearch:3.10.1@sha256:e4376b22e50c281676aba06a35eefcb28c6481d956ac751c71f2a4551eb4a108
+  labels:
+    app: ${{ defaults.app_name }}-opensearch
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-opensearch
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-opensearch
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-opensearch
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-opensearch
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${{ defaults.app_name }}-opensearch
+          image: docker.io/opensearchproject/opensearch:3.10.1@sha256:e4376b22e50c281676aba06a35eefcb28c6481d956ac751c71f2a4551eb4a108
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 9200
+          env:
+            - name: discovery.type
+              value: single-node
+            - name: DISABLE_SECURITY_PLUGIN
+              value: 'true'
+            - name: DISABLE_INSTALL_DEMO_CONFIG
+              value: 'true'
+            - name: node.store.allow_mmap
+              value: 'false'
+            - name: OPENSEARCH_JAVA_OPTS
+              value: -Xms512m -Xmx512m
+            - name: indices.query.bool.max_clause_count
+              value: '4096'
+          resources:
+            limits:
+              cpu: 3
+              memory: 2048Mi
+            requests:
+              cpu: 300m
+              memory: 204Mi
+          volumeMounts:
+            - name: vn-usrvn-sharevn-opensearchvn-data
+              mountPath: /usr/share/opensearch/data
+          startupProbe:
+            httpGet:
+              path: /_cluster/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /_cluster/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /_cluster/health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-usrvn-sharevn-opensearchvn-data
+        annotations:
+          path: /usr/share/opensearch/data
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-opensearch
+  labels:
+    app: ${{ defaults.app_name }}-opensearch
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}-opensearch
+spec:
+  type: ClusterIP
+  selector:
+    app: ${{ defaults.app_name }}-opensearch
+  ports:
+    - name: http
+      port: 9200
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: docker.io/openmetadata/server:2.1.2@sha256:0a9eebfc52f076373d3e4b2fb7cc9986b638f0ee3d75a2ef532ee3eee2ced515
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-deps
+          image: docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 12Mi
+          env:
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: PG_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: OPENSEARCH_URL
+              value: http://${{ defaults.app_name }}-opensearch.${{ SEALOS_NAMESPACE }}.svc.cluster.local:9200/_cluster/health
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              export PGPASSWORD="$PG_PASSWORD"
+              for i in $(seq 1 180); do
+                if pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USERNAME" -d openmetadata_db >/dev/null 2>&1; then
+                  if psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USERNAME" -d openmetadata_db -tAc "SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='user_entity'" 2>/dev/null | grep -q 1; then
+                    if wget -q -O - "$OPENSEARCH_URL" >/dev/null 2>&1; then
+                      exit 0
+                    fi
+                  fi
+                fi
+                sleep 3
+              done
+              echo "Timed out waiting for OpenMetadata migrations and OpenSearch" >&2
+              exit 1
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: docker.io/openmetadata/server:2.1.2@sha256:0a9eebfc52f076373d3e4b2fb7cc9986b638f0ee3d75a2ef532ee3eee2ced515
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 8585
+            - name: admin
+              containerPort: 8586
+          env:
+            - name: OPENMETADATA_CLUSTER_NAME
+              value: openmetadata
+            - name: SERVER_PORT
+              value: '8585'
+            - name: SERVER_ADMIN_PORT
+              value: '8586'
+            - name: LOG_LEVEL
+              value: INFO
+            - name: MIGRATION_LIMIT_PARAM
+              value: '1200'
+            - name: OPENMETADATA_HEAP_OPTS
+              value: -Xms512m -Xmx1024m -XX:+UseG1GC -XX:MaxGCPauseMillis=200
+            - name: DB_DRIVER_CLASS
+              value: org.postgresql.Driver
+            - name: DB_SCHEME
+              value: postgresql
+            - name: DB_PARAMS
+              value: sslmode=disable
+            - name: DB_USE_SSL
+              value: 'false'
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: host
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: port
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: username
+            - name: DB_USER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${{ defaults.app_name }}-pg-conn-credential
+                  key: password
+            - name: OM_DATABASE
+              value: openmetadata_db
+            - name: DB_CONNECTION_POOL_MAX_SIZE
+              value: '20'
+            - name: DB_CONNECTION_POOL_MIN_SIZE
+              value: '2'
+            - name: DB_CONNECTION_POOL_MIN_IDLE
+              value: '2'
+            - name: DB_CONNECTION_POOL_INITIAL_SIZE
+              value: '2'
+            - name: SEARCH_TYPE
+              value: opensearch
+            - name: ELASTICSEARCH_HOST
+              value: ${{ defaults.app_name }}-opensearch.${{ SEALOS_NAMESPACE }}.svc.cluster.local
+            - name: ELASTICSEARCH_PORT
+              value: '9200'
+            - name: ELASTICSEARCH_SCHEME
+              value: http
+            - name: ELASTICSEARCH_CLUSTER_ALIAS
+              value: openmetadata
+            - name: PIPELINE_SERVICE_CLIENT_ENABLED
+              value: 'false'
+            - name: PIPELINE_SERVICE_CLIENT_CLASS_NAME
+              value: org.openmetadata.service.clients.pipeline.noop.NoopClient
+            - name: SERVER_HOST_API_URL
+              value: http://${{ defaults.app_name }}.${{ SEALOS_NAMESPACE }}.svc.cluster.local:8585/api
+            - name: OPENMETADATA_SERVER_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: OIDC_SERVER_URL
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+            - name: OIDC_CALLBACK
+              value: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}/callback
+            - name: FERNET_KEY
+              value: ${{ defaults.fernet_key }}
+            - name: SECRET_MANAGER
+              value: db
+            - name: AUTHENTICATION_PROVIDER
+              value: basic
+            - name: AUTHENTICATION_ENABLE_SELF_SIGNUP
+              value: 'true'
+            - name: AUTHENTICATION_PUBLIC_KEYS
+              value: '["http://127.0.0.1:8585/api/v1/system/config/jwks"]'
+            - name: AUTHORIZER_ADMIN_PRINCIPALS
+              value: '[admin]'
+            - name: AUTHORIZER_PRINCIPAL_DOMAIN
+              value: open-metadata.org
+            - name: AUTHORIZER_ALLOWED_REGISTRATION_DOMAIN
+              value: '["all"]'
+            - name: AUTHORIZER_INGESTION_PRINCIPALS
+              value: '[ingestion-bot]'
+            - name: AUTHORIZER_ENABLE_SECURE_SOCKET
+              value: 'false'
+          resources:
+            limits:
+              cpu: 3
+              memory: 2048Mi
+            requests:
+              cpu: 300m
+              memory: 204Mi
+          volumeMounts:
+            - name: vn-optvn-openmetadatavn-logs
+              mountPath: /opt/openmetadata/logs
+          startupProbe:
+            httpGet:
+              path: /healthcheck
+              port: admin
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /healthcheck
+              port: admin
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthcheck
+              port: admin
+            initialDelaySeconds: 30
+            periodSeconds: 20
+  volumeClaimTemplates:
+    - metadata:
+        name: vn-optvn-openmetadatavn-logs
+        annotations:
+          path: /opt/openmetadata/logs
+          value: '1'
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: openebs-backup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  selector:
+    app: ${{ defaults.app_name }}
+  ports:
+    - name: http
+      port: 8585
+      targetPort: http
+    - name: admin
+      port: 8586
+      targetPort: admin
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    app: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+    cloud.sealos.io/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '300'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '300'
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8585
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+      secretName: ${{ SEALOS_CERT_SECRET_NAME }}
+---
+apiVersion: app.sealos.io/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    cloud.sealos.io/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/openmetadata/logo.png
+  name: OpenMetadata
+  type: link
