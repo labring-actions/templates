@@ -10,7 +10,7 @@ Deploy [kettu-relay](https://github.com/KettuAI/relay) on Sealos with one click.
 - Includes a `fix-data-perms` initContainer to set `/data` ownership to `65532:65532` and mode `0700` as required by `kettu-relay`.
 - Persists the access key, web client bundle, and state in a `1Gi` PVC mounted at `/data`.
 - Configures `3600s` read/send timeouts and HTTP/1.1 on Ingress for long-lived WebSocket connections.
-- Uses `GET /v1/ping` for startup, readiness, and liveness probes.
+- Uses TCP port checks (`8798`) for startup, readiness, and liveness probes.
 
 ## After Deployment
 
