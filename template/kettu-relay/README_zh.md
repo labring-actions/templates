@@ -6,27 +6,25 @@
 
 ## 模板说明
 
-- 以反向代理模式运行 `ghcr.io/kettuai/relay:latest`（设置 `KETTU_RELAY_URL` 与 `KETTU_RELAY_LISTEN=:8798`），由 Sealos Nginx Ingress 提供 HTTPS。
+- 以反向代理模式运行 `ghcr.io/kettuai/relay:0.1.10`（设置 `KETTU_RELAY_URL` 与 `KETTU_RELAY_LISTEN=:8798`），由 Sealos Ingress 提供 HTTPS。
 - 内置 `fix-data-perms` `initContainer`，启动前自动将 `/data` 属主和权限设为 `65532:65532` 与 `0700`，避免非 root 容器启动报错。
-- 使用 `1Gi` PVC 持久化 `/data`（保存访问密钥、网页端静态文件等）。
+- 使用 `3Gi` PVC 持久化 `/data`（保存访问密钥、网页端静态文件以及默认配额 `2 GiB` 的 E2EE 同步数据）。
 - Ingress 配置了 `3600s` 读写超时与 HTTP/1.1，适配 WebSocket 长连接。
-- 使用 TCP 端口探测（`8798`）作为启动、就绪与存活探针。
+- 使用 TCP 端口探测（`8798`）作为就绪与存活探针。
 
 ## 部署后使用
 
 ### 1. 获取中继链接
 
-在 Sealos 中通过终端 / `kubectl exec` 执行：
+`kettu-relay` **首次启动**时会在标准输出中打印一次完整的中继链接：
 
-```sh
-kettu-relay link
-```
+- **Sealos 控制台**：在 Pod 的 **日志（Logs）** 中直接复制首次启动打印的链接。
+- **使用 `kubectl`（后续重启后日志会打码密钥，需用此命令查看）**：
+  ```sh
+  kubectl exec statefulset/<app-name> -- /usr/local/bin/kettu-relay link
+  ```
 
-或在本地使用 `kubectl`：
-
-```sh
-kubectl exec -it statefulset/<app-name> -- kettu-relay link
-```
+> 注意：`ghcr.io/kettuai/relay` 基于 `FROM scratch` 构建，镜像内不包含 `/bin/sh` 或 `/bin/bash`，因此无法通过 Sealos 控制台的 Pod 交互式终端打开 shell。
 
 输出格式如下：
 
@@ -34,7 +32,7 @@ kubectl exec -it statefulset/<app-name> -- kettu-relay link
 https://<你的域名>#key=krk_...
 ```
 
-> 请妥善保管此链接。如果泄露，执行 `kettu-relay key reset` 重置访问密钥，再将新链接填入各设备。
+> 请妥善保管此链接。如果泄露，执行 `kubectl exec statefulset/<app-name> -- /usr/local/bin/kettu-relay key reset` 重置访问密钥，再将新链接填入各设备。
 
 ### 2. 接入 Kettu
 
@@ -43,5 +41,5 @@ https://<你的域名>#key=krk_...
 
 ## 注意事项
 
-- `KETTU_RELAY_TRUSTED_PROXIES` 默认设为 `0.0.0.0/0,::/0`，确保不同 Sealos 集群的 Ingress / Envoy 网关与 kubelet 探针均可访问代理模式下的中继。如知道集群精确的网关 CIDR，可在部署时收紧该值。
+- `KETTU_RELAY_TRUSTED_PROXIES` 默认设为私有与集群网段（`10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,127.0.0.0/8,fc00::/7,::1/128`），保证不同 Sealos 集群的 Ingress / Envoy 网关可访问代理模式下的中继，同时保留基于 `X-Forwarded-For` 的单客户端限流。如知道集群精确的网关 CIDR，可在部署时收紧该值。
 - 如果在 Sealos 中绑定了自定义域名，请同步将环境变量 `KETTU_RELAY_URL` 改为 `https://<你的自定义域名>`。
