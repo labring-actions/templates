@@ -57,8 +57,6 @@ Web 和 Worker 容器通过 `-pg-conn-credential` Secret 连接 PostgreSQL 的 `
 - **`wait-for-pgvector` 初始化容器**：等待 `lalabase` 数据库中的 `vector` 扩展就绪后才启动 `setup` Job。
 - **`wait-for-postgres` 初始化容器**：等待 pgvector 存在且 `beusers` 表中存在管理员后才启动应用 Pod。
 - **`wait-for-redis` 初始化容器**：等待 Redis 使用生成的密码响应 `PING` 后才启动应用 Pod。
-- **PostgreSQL RBAC**：为 KubeBlocks PostgreSQL 供应商提供专用 ServiceAccount、Role 和 RoleBinding。
-- **Redis RBAC**：为 KubeBlocks Redis 供应商提供专用 ServiceAccount、Role 和 RoleBinding。
 - **Service**：ClusterIP Service 将 `80` 端口映射到名为 `http` 的容器 `3000` 端口。
 - **根路径 Ingress**：通过 TLS 发布 `https://<app_host>.<Sealos 域名>`，配置 `32m` 请求体上限、64k 代理缓冲区、300 秒读写超时，以及静态资源 30 天缓存规则。
 - **WebSocket Ingress**：在同一主机的 `/cable` 路径发布服务，使用 `backend-protocol: WS`、`32m` 请求体上限和 3600 秒读写超时，用于 Action Cable。

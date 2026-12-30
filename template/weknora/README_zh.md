@@ -6,7 +6,7 @@ WeKnora 是开源知识平台，可将文档转化为带引用的回答，支持
 
 ## 关于 WeKnora 托管
 
-模板部署一个应用 StatefulSet、一个 DocReader Deployment、一个 UI Deployment、一个包含 Redis 与 Sentinel 组件的 KubeBlocks Redis 7.2.7 复制集 Cluster、三个 ClusterIP Service、一个 TLS Ingress 与一个 Sealos App 入口。设置 `enable_postgresql=true` 会添加启用 pgvector 与 `pg_search` 的 KubeBlocks PostgreSQL 16.4.0 Cluster、相关 RBAC 资源、`pg-search` ConfigMap 与数据库初始化 Job；默认的 `false` 分支在 SQLite 上使用 `/data/files/weknora.db` 并启用 FTS5 索引。设置 `enable_s3_storage=true` 会创建私有 `ObjectStorageBucket`；默认的 `false` 分支将 `1Gi` ReadWriteOnce `vn-datavn-files` 卷挂载到 `/data/files`。
+模板部署一个应用 StatefulSet、一个 DocReader Deployment、一个 UI Deployment、一个包含 Redis 与 Sentinel 组件的 KubeBlocks Redis 7.2.7 复制集 Cluster、三个 ClusterIP Service、一个 TLS Ingress 与一个 Sealos App 入口。设置 `enable_postgresql=true` 会添加启用 pgvector 与 `pg_search` 的 KubeBlocks PostgreSQL 16.4.0 Cluster、`pg-search` ConfigMap 与数据库初始化 Job；默认的 `false` 分支在 SQLite 上使用 `/data/files/weknora.db` 并启用 FTS5 索引。设置 `enable_s3_storage=true` 会创建私有 `ObjectStorageBucket`；默认的 `false` 分支将 `1Gi` ReadWriteOnce `vn-datavn-files` 卷挂载到 `/data/files`。
 
 应用镜像内置 Go API、文档入库流水线、混合检索、SSE 流式问答与自动数据库迁移。派生 `v0.9.1` 镜像加入 `anydoc` 与 `sqlite_fts5` 构建标签以支持 SQLite 关键词索引，并改写一条 PostgreSQL 生成问题谓词以兼容 `pg_search` `0.24.3`。DocReader 通过带认证的 gRPC 端口 `50051` 解析上传文档，Redis 保存流式状态，UI 将浏览器请求代理到 `8080` 端口的应用。
 
@@ -55,10 +55,9 @@ WeKnora 是开源知识平台，可将文档转化为带引用的回答，支持
 - **Template CR（`Template/weknora`）**：定义 `WeKnora` 标题、官网、GitHub 仓库、双语描述、图标、截图、README 链接、`ai` 与 `tool` 分类、生成的 `app_name` 与 `app_host`、生成的密钥（`jwt_secret`、`system_aes_key`、`system_signing_key`、`grpc_auth_token`），以及布尔输入 `enable_postgresql` 与 `enable_s3_storage`。
 - **条件对象存储资源**：`enable_s3_storage=true` 时，模板创建以生成应用名命名的私有 `ObjectStorageBucket`，以及设置 `storage-type: s3` 的 `<app>-storage` ConfigMap。`enable_s3_storage=false` 时，同一 ConfigMap 设置 `storage-type: local` 与 `files-dir: /data/files`。
 - **条件 PostgreSQL 检索 ConfigMap（`<app>-pg-search`）**：`enable_postgresql=true` 时提供 `configure-pg-search.py` 与 `install-pg-search.sh`。回调脚本将 `pg_search` 追加到 KubeBlocks PostgreSQL 配置的 `shared_preload_libraries`，使扩展能够加载。
-- **条件 PostgreSQL RBAC（`<app>-pg`）**：为 KubeBlocks PostgreSQL 控制器及其配置回调创建 ServiceAccount、Role 与 RoleBinding。
 - **条件 KubeBlocks PostgreSQL Cluster（`<app>-pg`）**：以单副本运行 PostgreSQL `16.4.0`，启用首选 Pod 反亲和、内置 `pgvector`（`KB_EMBEDDED_PGVECTOR=on`）、使用 `<app>-pg-search` 脚本的 `pgsearch` 实例，以及 `openebs-backup` 上的 `1Gi` ReadWriteOnce `data` 卷。终止策略为 `Delete`。
 - **条件数据库初始化 Job（`<app>-pg-init`）**：使用 `postgres:16.4-alpine` 等待 PostgreSQL，在缺失时创建 `weknora` 数据库，等待 `shared_preload_libraries` 中出现 `pg_search`，创建 `vector`、`pg_trgm` 与 `pg_search` 扩展，并验证 `pg_search` 版本为 `0.24.3`。Job 最长运行 `900` 秒，重试 `8` 次，完成后保留资源 `300` 秒。
-- **Redis RBAC 与 KubeBlocks Cluster（`<app>-redis`）**：创建 ServiceAccount、Role、RoleBinding，以及 `replication` 拓扑的 KubeBlocks Redis `7.2.7` Cluster，包含一个 `redis` 副本与一个 `redis-sentinel` 副本。每个组件请求 `50m / 51Mi`，限制 `500m / 512Mi`，并在 `openebs-backup` 上声明一个 `1Gi` ReadWriteOnce `data` 卷。
+- **KubeBlocks Redis Cluster（`<app>-redis`）**：创建 `replication` 拓扑的 KubeBlocks Redis `7.2.7` Cluster（最小权限 Pod RBAC 由 KubeBlocks 自动管理），包含一个 `redis` 副本与一个 `redis-sentinel` 副本。每个组件请求 `50m / 51Mi`，限制 `500m / 512Mi`，并在 `openebs-backup` 上声明一个 `1Gi` ReadWriteOnce `data` 卷。
 - **应用 StatefulSet（`<app>-app`）**：固定运行一个副本，`serviceName` 与生成的应用 Service 一致，设置 `revisionHistoryLimit: 1` 并禁用 ServiceAccount token 挂载。Pod 以 UID/GID `1000:1000` 运行，设置 `fsGroup: 1000`、`fsGroupChangePolicy: OnRootMismatch`、`RuntimeDefault` seccomp，禁止提权并移除全部 capabilities。
 - **`wait-for-redis` 初始化容器**：使用 `redis:7.2.7-alpine`，携带 `REDISCLI_AUTH` 轮询 Redis，直到 `PING` 返回 `PONG`，最长约 `300` 秒。
 - **条件 `wait-for-postgresql` 初始化容器**：使用 `postgres:16.4-alpine` 轮询 `weknora` 数据库，直到 `vector` 与 `pg_search` 两个扩展都存在，最长约 `600` 秒。仅在 `enable_postgresql=true` 时运行。
@@ -69,7 +68,7 @@ WeKnora 是开源知识平台，可将文档转化为带引用的回答，支持
 - **UI Deployment 与 Service（`<app>`）**：以单副本运行 `wechatopenai/weknora-ui:v0.9.1@sha256:f8da2f2fa71c283ed79288886ffeabc9c2cd913cba4f412003c57c6d75978b69`，监听端口 `80`，将请求代理到 `<app>-app:8080`，并使用 TCP 启动探针与 `/` HTTP 就绪/存活探针。ClusterIP Service 暴露端口 `80`。
 - **根路径 Ingress（`<app>`）**：使用托管通配符证书发布 `https://<app_host>.<Sealos 域名>`，启用 HTTP 到 HTTPS 重定向、`32m` 请求体上限、64k 请求头与代理缓冲区、HTTP/1.1 代理、禁用代理缓冲、300 秒读写超时，并对 JS、CSS、GIF、JPEG 和 PNG 响应应用 30 天缓存策略。
 - **Sealos App 入口（`<app_name>`）**：名为 `WeKnora` 的 `link` App 从 Launchpad、Sealos Desktop 与 Canvas 打开生成的公网 HTTPS 地址。
-- **运行时清单**：一个 Template CR、一个条件私有 ObjectStorageBucket 或本地存储 ConfigMap、一组条件 PostgreSQL RBAC/Configuration/Cluster/pg-init Job、一组带 Redis 与 Sentinel 的 Redis RBAC/Cluster、一个包含初始化容器的应用 StatefulSet、一个 DocReader Deployment、一个 UI Deployment、三个 ClusterIP Service、一个 TLS Ingress 与一个 App 入口。所有持久化卷均为 `openebs-backup` 上的 `1Gi` ReadWriteOnce。
+- **运行时清单**：一个 Template CR、一个条件私有 ObjectStorageBucket 或本地存储 ConfigMap、一组条件 PostgreSQL Configuration/Cluster/pg-init Job、一个带 Redis 与 Sentinel 的 Redis Cluster、一个包含初始化容器的应用 StatefulSet、一个 DocReader Deployment、一个 UI Deployment、三个 ClusterIP Service、一个 TLS Ingress 与一个 App 入口。所有持久化卷均为 `openebs-backup` 上的 `1Gi` ReadWriteOnce。
 
 **配置：**
 
@@ -222,7 +221,7 @@ kubectl -n <namespace> logs <app-name>-app-0 -c wait-for-postgresql --tail=100
 kubectl -n <namespace> logs job/<app-name>-pg-init --tail=100
 ```
 
-确认 `<app-name>-redis` Cluster 为 `Running`，条件启用的 `<app-name>-pg` Cluster 为 `Running`，PostgreSQL `data` PVC 在 `openebs-backup` 上为 `Bound`。启用 PostgreSQL 时，请保留 `<app-name>-pg-search` ConfigMap 与 `<app-name>-pg` RBAC 资源：`pg-init` 需要 `pg_search` `0.24.3`，回调脚本必须将 `pg_search` 追加到 `shared_preload_libraries`。若 `pg-init` 失败，检查 Job 事件并确认 `vector`、`pg_trgm` 与 `pg_search` 扩展存在。
+确认 `<app-name>-redis` Cluster 为 `Running`，条件启用的 `<app-name>-pg` Cluster 为 `Running`，PostgreSQL `data` PVC 在 `openebs-backup` 上为 `Bound`。启用 PostgreSQL 时，请保留 `<app-name>-pg-search` ConfigMap：`pg-init` 需要 `pg_search` `0.24.3`，回调脚本会使用 KubeBlocks 自动管理的最小权限 Pod RBAC（绑定 `kubeblocks-cluster-pod-role` 的 `kb-<cluster>`）将 `pg_search` 追加到 `shared_preload_libraries`。若 `pg-init` 失败，检查 Job 事件并确认 `vector`、`pg_trgm` 与 `pg_search` 扩展存在。
 
 ### 远程模型调用因 SSRF 检查或 HTTP 错误失败
 
@@ -270,7 +269,7 @@ kubectl -n <namespace> logs job/<app-name>-pg-init --tail=200
 kubectl -n <namespace> get pod -l app.kubernetes.io/instance=<app-name>-pg
 ```
 
-`pg-init` Job 会在 `weknora` 数据库中创建 `vector`、`pg_trgm` 与 `pg_search`，并验证版本为 `0.24.3`。请保留 `<app-name>-pg-search` ConfigMap 与 `<app-name>-pg` ServiceAccount/Role/RoleBinding，使回调脚本能够更新 `shared_preload_libraries`。
+`pg-init` Job 会在 `weknora` 数据库中创建 `vector`、`pg_trgm` 与 `pg_search`，并验证版本为 `0.24.3`。请保留 `<app-name>-pg-search` ConfigMap，使回调脚本能够使用 KubeBlocks 自动管理的 Pod RBAC（`kb-<cluster>` / `kubeblocks-cluster-pod-role`）更新 `shared_preload_libraries`。
 
 ### 内存压力、OOM 被杀或重启
 

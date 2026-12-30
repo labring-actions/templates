@@ -32,7 +32,7 @@ OpenMetadata 将技术元数据、业务术语库、数据域、血缘图谱、�
 
 **架构组件：**
 
-- **PostgreSQL（`-pg`）**：KubeBlocks `postgresql-16.4.0` 单副本集群，挂载 `1Gi` `openebs-backup` 持久卷，并配套 RBAC（`ServiceAccount`、`Role`、`RoleBinding`）。
+- **PostgreSQL（`-pg`）**：KubeBlocks `postgresql-16.4.0` 单副本集群，挂载 `1Gi` `openebs-backup` 持久卷，并由 KubeBlocks 自动管理最小权限 Pod RBAC。
 - **数据库初始化任务（`-pg-init`）**：使用 `postgres:16.4-alpine` 等待 PostgreSQL 就绪后幂等创建 `openmetadata_db` 数据库。
 - **迁移任务（`-migrate`）**：等待 `openmetadata_db` 就绪后运行 `./bootstrap/openmetadata-ops.sh -d migrate --force`，使用与主服务相同的 `FERNET_KEY` 创建 233 张表。
 - **OpenSearch（`-opensearch`）**：单副本 StatefulSet，运行 `opensearchproject/opensearch:3.10.1`（内网端口 `9200`），挂载 `1Gi` `ReadWriteOnce` `/usr/share/opensearch/data` 持久卷（`fsGroup: 1000`、`node.store.allow_mmap=false`、`DISABLE_SECURITY_PLUGIN=true`）。

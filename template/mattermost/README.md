@@ -51,7 +51,6 @@ The template creates a Mattermost StatefulSet, a `wait-for-postgres` init contai
 - **Plugin volumes**: two 1Gi volumes at `/mattermost/plugins` and `/mattermost/client/plugins`.
 - **Service and Ingress**: a ClusterIP Service exposes port `80` to the named `http` port; the HTTPS Ingress publishes the generated hostname with TLS redirect, 32MiB request bodies, 64KiB header buffers, and 300-second proxy timeouts.
 - **Sealos App entry**: a desktop shortcut that opens the generated public HTTPS URL.
-- **PostgreSQL access resources**: a ServiceAccount, Role, and RoleBinding used by the KubeBlocks cluster.
 
 **Configuration:**
 

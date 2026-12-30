@@ -30,7 +30,7 @@ This template provisions an idempotent `pg-init` Job to create the `ratelog` dat
 **Architecture Components:**
 
 - **Deployment (`${{ defaults.app_name }}`)**: Single-replica Ratelog `v2.7.0` Spring Boot container on port `8080`, probing `GET /api/health`, preceded by a `wait-for-pg` init container.
-- **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` single-replica database with RBAC (`ServiceAccount`, `Role`, `RoleBinding`) and `1Gi` `ReadWriteOnce` storage on `openebs-backup`.
+- **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` single-replica database with KubeBlocks-managed pod RBAC and `1Gi` `ReadWriteOnce` storage on `openebs-backup`.
 - **Database Init Job (`${{ defaults.app_name }}-pg-init`)**: Uses `postgres:16.4-alpine` to wait for PostgreSQL and create the `ratelog` database idempotently.
 - **Service (`${{ defaults.app_name }}`)**: `ClusterIP` Service mapping port `80` to container port `http` (`8080`).
 - **Ingress (`${{ defaults.app_name }}`)**: Public HTTPS Ingress with automatic TLS, `32m` body limit, and `300s` timeouts.

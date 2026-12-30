@@ -23,7 +23,7 @@ Two boolean inputs change the storage layer. `enable_postgresql=true` creates a 
 
 ## Dependencies for Libre Closet Hosting
 
-The template creates a Libre Closet StatefulSet, a generated JWT signing secret, a storage-mode or database-mode ConfigMap, a ClusterIP Service, an HTTPS Ingress, and a Sealos App entry. The default path adds a 1Gi application volume. The PostgreSQL path adds a KubeBlocks PostgreSQL 16.4 cluster, a database initialization Job, a `wait-for-postgres` init container, RBAC resources, and a migration-patch ConfigMap. The S3 path adds a private `ObjectStorageBucket` and consumes the Sealos-managed object storage Secrets.
+The template creates a Libre Closet StatefulSet, a generated JWT signing secret, a storage-mode or database-mode ConfigMap, a ClusterIP Service, an HTTPS Ingress, and a Sealos App entry. The default path adds a 1Gi application volume. The PostgreSQL path adds a KubeBlocks PostgreSQL 16.4 cluster, a database initialization Job, a `wait-for-postgres` init container, and a migration-patch ConfigMap. The S3 path adds a private `ObjectStorageBucket` and consumes the Sealos-managed object storage Secrets.
 
 ### Deployment Dependencies
 

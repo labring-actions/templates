@@ -22,7 +22,7 @@ SuggestArr 为个人、家庭与小型媒体服务器社区提供私有的推荐
 
 ## SuggestArr 托管依赖
 
-本模板包含完整的 SuggestArr 运行时组件：一个含主容器与 `sync-database-config` init 容器的 StatefulSet、一个条件启用的 `wait-for-postgresql` init 容器、一个 ConfigMap、一个 ClusterIP Service、一个 TLS Ingress、一个 Sealos App 入口，以及一个 1Gi ReadWriteOnce 持久卷。启用 `enable_postgresql` 后，模板还会创建 KubeBlocks RBAC、一个带 1Gi 持久卷的 PostgreSQL 16.4 Cluster 和一个 `pg-init` Job。模板不包含 Redis、消息队列或对象存储桶。
+本模板包含完整的 SuggestArr 运行时组件：一个含主容器与 `sync-database-config` init 容器的 StatefulSet、一个条件启用的 `wait-for-postgresql` init 容器、一个 ConfigMap、一个 ClusterIP Service、一个 TLS Ingress、一个 Sealos App 入口，以及一个 1Gi ReadWriteOnce 持久卷。启用 `enable_postgresql` 后，模板还会创建一个带 1Gi 持久卷的 KubeBlocks PostgreSQL 16.4 Cluster 和一个 `pg-init` Job。模板不包含 Redis、消息队列或对象存储桶。
 
 在完成设置向导前，请准备 [TMDb API Key](https://www.themoviedb.org/settings/api)、一个媒体服务器（Plex、Jellyfin 或 Emby）的 URL 与访问令牌，以及一个请求后端。可以使用 Jellyseerr 或 Overseerr 等 Seer 兼容服务，也可以准备带 API Key、质量配置与根目录的 Radarr v5+ 与 Sonarr v4+。可选集成包括 OMDb、MDBList、OpenAI 兼容大模型、Trakt 与 Simkl。
 
@@ -54,7 +54,7 @@ SuggestArr Pod 需要通过网络访问这些服务。在 Pod 内部，`localhos
 - **根路径 Ingress（`${{ defaults.app_name }}`）**：通过 TLS 发布 `https://<app_host>.<Sealos 域名>`，将 HTTP 重定向到 HTTPS，把 `/` 路由到应用 Service，允许最大 `32m` 请求体，设置 64k 客户端与代理缓冲区及扩大的请求头缓冲区，使用 HTTP 后端代理，配置 300 秒读写超时，并为常见脚本、样式与图片资源配置 30 天缓存。
 - **Sealos App 入口（`${{ defaults.app_name }}`）**：一个 `app.sealos.io/v1` 链接，可从 Launchpad 与 Desktop 打开生成的 HTTPS 地址。
 - **应用持久卷（`vn-appvn-configvn-configvn-files`）**：位于 `openebs-backup` 的 1Gi ReadWriteOnce PVC，挂载到 `/app/config/config_files`。它保存 `config.yaml`、SQLite 模式下的 `requests.db`、`secret.key`、`app.log` 与其他持久化应用状态。
-- **可选 PostgreSQL Cluster（`${{ defaults.app_name }}-pg`）**：在 `enable_postgresql` 为 `true` 时创建，包含一个 KubeBlocks PostgreSQL `16.4.0` 组件、位于 `openebs-backup` 的 1Gi ReadWriteOnce 持久卷，启用 `running` 日志，关闭 exporter，并设置 `switchPolicy: Noop`。同名 `-pg` 后缀的 KubeBlocks RBAC 资源为数据库 Operator 提供权限，Operator 会创建数据库 Service 与 `${{ defaults.app_name }}-pg-conn-credential` Secret，供 Job 与应用 Pod 使用。
+- **可选 PostgreSQL Cluster（`${{ defaults.app_name }}-pg`）**：在 `enable_postgresql` 为 `true` 时创建，包含一个 KubeBlocks PostgreSQL `16.4.0` 组件、位于 `openebs-backup` 的 1Gi ReadWriteOnce 持久卷，启用 `running` 日志，关闭 exporter，并设置 `switchPolicy: Noop`。KubeBlocks 会自动管理最小权限的数据库 Pod RBAC（绑定 `kubeblocks-cluster-pod-role` 的 `kb-<cluster>`）并在删除集群时自动清理，同时创建数据库 Service 与 `${{ defaults.app_name }}-pg-conn-credential` Secret，供 Job 与应用 Pod 使用。
 - **可选数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：在 `enable_postgresql` 为 `true` 时创建。它最多等待 PostgreSQL 180 秒，并以幂等方式在缺少 `suggestarr` 数据库时创建该库。Job 设置 600 秒 active deadline、最多重试 5 次，以及 300 秒完成后对象 TTL。
 
 **配置：**

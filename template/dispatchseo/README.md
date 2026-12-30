@@ -39,7 +39,7 @@ The optional upstream `dispatchseo-builder` image (~900 MB, headless Claude/Code
 - **App Deployment (`${{ defaults.app_name }}`)**: Single-replica Next.js 16 standalone server on container port `3000`, probing `GET /api/health`.
 - **PostgREST Deployment (`${{ defaults.app_name }}-postgrest`)**: Single-replica `postgrest/postgrest:v12.2.12` on internal port `3000` with `wait-for-schema` init container and internal `ClusterIP` Service (`${{ defaults.app_name }}-postgrest`).
 - **Cron Deployment (`${{ defaults.app_name }}-cron`)**: Single-replica BusyBox `crond` (`alpine:3.21`) mounting crontab and scripts from `${{ defaults.app_name }}-cron`.
-- **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` single-replica database with RBAC and `1Gi` `ReadWriteOnce` storage on `openebs-backup`.
+- **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` single-replica database with KubeBlocks-managed pod RBAC and `1Gi` `ReadWriteOnce` storage on `openebs-backup`.
 - **Database Init Job (`${{ defaults.app_name }}-pg-init`)**: Uses `postgres:16.4-alpine` to create `dispatchseo` and apply the embedded `setup.sql` from ConfigMap `${{ defaults.app_name }}-sql`.
 - **ConfigMaps**: `${{ defaults.app_name }}-sql` (pinned `setup.sql`, ~176 KB) and `${{ defaults.app_name }}-cron` (`crontab`, `hit.sh`, `entrypoint.sh`).
 - **Service and Ingress (`${{ defaults.app_name }}`)**: `ClusterIP` port `80` -> `3000`, HTTPS Ingress with automatic TLS, `32m` body limit, and `300s` timeouts.

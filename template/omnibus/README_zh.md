@@ -56,7 +56,6 @@ ComicVine 是默认元数据源，提供封面、简介、创作者和期号列�
 - **Redis 凭据**：`<app-name>-redis-redis-account-default` Secret 向 `REDIS_PASSWORD` 和 `OMNIBUS_REDIS_URL` 提供自动生成的密码。
 - **可选 PostgreSQL Cluster**：KubeBlocks `postgresql` Cluster，版本 `postgresql-16.4.0`，1 个副本、1Gi 数据卷、`Noop` 切换策略，并关闭 exporter。
 - **`pg-init` Job**：等待 PostgreSQL 就绪，并在 `omnibus` 数据库不存在时创建它。
-- **PostgreSQL RBAC**：为 Redis 和 PostgreSQL provider 配置独立 ServiceAccount、Role 和 RoleBinding。
 - **Service**：ClusterIP Service 把 `80` 端口映射到名为 `http` 的 `3000` 容器端口。
 - **根 Ingress**：发布 `https://<app_host>.<Sealos 域名>`，启用 TLS、`32m` 请求体上限、64k 代理缓冲区、300 秒读写超时，以及图片和静态资源 30 天缓存规则。
 - **Sealos App 入口**：`app.sealos.io/v1` 链接资源从 Sealos 桌面和 Launchpad 打开生成的 HTTPS 地址。

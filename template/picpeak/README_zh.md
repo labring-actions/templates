@@ -8,7 +8,7 @@ PicPeak 是面向摄影师和活动团队的开源自托管照片与视频图库
 
 PicPeak 把 Web 界面、Node.js API、后台媒体任务和存储集成整合在一个一体化容器中。图库、客户、照片、过期规则、品牌和分析元数据保存在 SQLite 或 PostgreSQL 中。照片原图、缩略图、下载归档、日志和内置备份保存在持久化 `/data` 卷中；启用对象存储后，照片字节会迁移到私有 S3 兼容桶。
 
-本模板创建 1 个 PicPeak StatefulSet、1 个 1Gi ReadWriteOnce 数据卷、1 个 ClusterIP Service、1 个根 HTTPS Ingress 和 1 个 Sealos App 入口。默认部署使用 SQLite 和本地存储。设置 `enable_postgres=true` 后会增加 1 个 KubeBlocks PostgreSQL 16.4 Cluster、对应 RBAC 资源、数据库创建 Job 和 `wait-for-postgres` 初始化容器。设置 `enable_s3_storage=true` 后会增加 1 个私有 `ObjectStorageBucket`，并把应用存储后端从本地文件切换为 S3。
+本模板创建 1 个 PicPeak StatefulSet、1 个 1Gi ReadWriteOnce 数据卷、1 个 ClusterIP Service、1 个根 HTTPS Ingress 和 1 个 Sealos App 入口。默认部署使用 SQLite 和本地存储。设置 `enable_postgres=true` 后会增加 1 个 KubeBlocks PostgreSQL 16.4 Cluster、数据库创建 Job 和 `wait-for-postgres` 初始化容器。设置 `enable_s3_storage=true` 后会增加 1 个私有 `ObjectStorageBucket`，并把应用存储后端从本地文件切换为 S3。
 
 当数据库没有管理员时，模板会用 `admin_email` 和 `admin_password` 输入创建超级管理员。PicPeak 要求首次登录后立即修改该密码。生成的 HTTPS 域名同时提供公开图库页面和 `/admin` 管理控制台。
 
@@ -22,7 +22,7 @@ PicPeak 把 Web 界面、Node.js API、后台媒体任务和存储集成整合�
 
 ## PicPeak 托管依赖
 
-模板提供 PicPeak 应用、持久化数据卷、Service、HTTPS Ingress 和 App 入口。PostgreSQL 选项还提供 KubeBlocks Cluster、对应 RBAC 资源、`pg-init` Job 和凭据注入。对象存储选项提供私有桶和桶专属凭据。你需要在 Sealos 中准备一个命名空间，配额至少覆盖 1 个应用 Pod 和 1 个 1Gi 卷；启用 `enable_postgres=true` 时还需要 1 个 PostgreSQL Pod 和 1 个 1Gi 卷。
+模板提供 PicPeak 应用、持久化数据卷、Service、HTTPS Ingress 和 App 入口。PostgreSQL 选项还提供 KubeBlocks Cluster、`pg-init` Job 和凭据注入。对象存储选项提供私有桶和桶专属凭据。你需要在 Sealos 中准备一个命名空间，配额至少覆盖 1 个应用 Pod 和 1 个 1Gi 卷；启用 `enable_postgres=true` 时还需要 1 个 PostgreSQL Pod 和 1 个 1Gi 卷。
 
 PostgreSQL 模式下，PicPeak 容器需要访问 `5432` 端口的 PostgreSQL Service。S3 模式下，容器和浏览器都使用 `object-storage-key` Secret 中的公网对象存储端点；PicPeak 的生产 SSRF 策略会拒绝私有或集群内 S3 端点。桶保持私有，未签名对象请求返回 HTTP 403。
 
@@ -54,7 +54,6 @@ PostgreSQL 模式下，PicPeak 容器需要访问 `5432` 端口的 PostgreSQL Se
 - **可选私有对象存储桶**：1 个名为 `<app-name>-private`、`policy: private` 的 `ObjectStorageBucket`。S3 模式下保存原图、缩略图和下载归档。
 - **对象存储凭据**：应用从 `object-storage-key-<service-account>-<app-name>-private` 读取桶名，从 `object-storage-key` Secret 读取 access key、secret key 和外部端点。
 - **可选 PostgreSQL Cluster**：KubeBlocks `postgresql` Cluster，版本 `postgresql-16.4.0`，1 个副本、1Gi ReadWriteOnce 数据卷和 `Noop` 切换策略。
-- **PostgreSQL RBAC**：为 KubeBlocks provider 配置独立 ServiceAccount、Role 和 RoleBinding。
 - **`pg-init` Job**：等待 PostgreSQL 就绪，使用 `<app-name>-pg-conn-credential` 连接数据库，并在 `picpeak` 数据库不存在时创建它。
 - **`wait-for-postgres` 初始化容器**：使用 `postgres:16.4-alpine`，等待针对 `picpeak` 数据库的 `SELECT 1` 成功后再启动应用容器。
 - **Service**：ClusterIP Service 把 `80` 端口映射到名为 `http` 的 `3000` 容器端口。

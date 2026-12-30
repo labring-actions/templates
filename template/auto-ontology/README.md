@@ -31,7 +31,7 @@ This template provisions a KubeBlocks PostgreSQL `16.4.0` cluster (with `pgvecto
 
 **Architecture Components:**
 
-- **PostgreSQL (`-pg`)**: KubeBlocks `postgresql-16.4.0` single-replica Cluster with a `1Gi` `openebs-backup` PVC, plus RBAC (`ServiceAccount`, `Role`, `RoleBinding`).
+- **PostgreSQL (`-pg`)**: KubeBlocks `postgresql-16.4.0` single-replica Cluster with a `1Gi` `openebs-backup` PVC and KubeBlocks-managed pod RBAC.
 - **Database init Job (`-pg-init`)**: Creates the `auto_ontology` database, enables the `vector` extension (`pgvector 0.8.0`), and prepares `frontend` and `vdb` schemas.
 - **Backend migrate Job (`-backend-migrate`)**: Runs `nvcr.io/nvidia/auto-ontology:1.5.0 migrate` to advance Alembic to revision `9551aa9edbb4` (46 `public.*` tables).
 - **Frontend migrate Job (`-frontend-migrate`)**: Runs `nvcr.io/nvidia/auto-ontology-frontend:1.5.0` `sh prisma/migrate.sh` to create 20 `frontend.*` tables.

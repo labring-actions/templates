@@ -49,7 +49,6 @@ Keygate 把 Go 许可证服务器、PostgreSQL 数据库和 React 管理后台�
 - **`pg-init` Job**：等待 PostgreSQL 就绪，并在 `keygate` 数据库不存在时创建它。
 - **PostgreSQL Cluster**：KubeBlocks `postgresql` Cluster，版本 `postgresql-16.4.0`，1 个副本、1Gi 数据卷、`Noop` 切换策略，并关闭 exporter。
 - **PostgreSQL 凭据**：`<app-name>-pg-conn-credential` Secret 向 Job、初始化容器和 Keygate 容器提供 `host`、`port`、`username` 和 `password`。
-- **PostgreSQL RBAC**：为 KubeBlocks PostgreSQL provider 配置独立 ServiceAccount、Role 和 RoleBinding。
 - **`keygate-storage` ConfigMap**：启用对象存储时写入 `STORAGE_BACKEND=s3`，否则写入 `STORAGE_BACKEND=disabled`；Deployment 通过 `envFrom` 读取。
 - **可选 `ObjectStorageBucket`**：`enable_s3_storage` 为 `true` 时创建名为 `<app-name>-private` 的私有桶。
 - **对象存储凭据**：桶专属 Secret 提供桶名，共享 `object-storage-key` Secret 提供 Access Key、Secret Key 和外部端点。

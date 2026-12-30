@@ -36,7 +36,7 @@ Jesse 提供 300+ 技术指标和交互式 K 线/回测仪表盘，让用户在�
 
 - **StatefulSet（`${{ defaults.app_name }}`）**：单副本 Jesse `3.7.7` 服务，在 `/home` 目录下执行 `jesse run`，监听容器端口 `9000`，同时提供 Nuxt 仪表盘、REST API、本地回环 LSP（`127.0.0.1:9001`）、WebSocket（`/ws`）和 MCP 服务（`/mcp`）。
 - **Init 容器（`prepare-jesse-project`）**：基于 `postgres:16.4-alpine` 等待 `jesse_db` 就绪，按需初始化 `/home/strategies/ExampleStrategy` 与 `/home/storage/logs`，并从 KubeBlocks Secret 与 `dashboard_password` 原子写入 `/home/.env`（权限 `0600`）。
-- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 单副本数据库，配套 RBAC（`ServiceAccount`、`Role`、`RoleBinding`）与 `openebs-backup` 上的 `1Gi` `ReadWriteOnce` 数据卷。
+- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 单副本数据库，由 KubeBlocks 自动管理最小权限 Pod RBAC，并使用 `openebs-backup` 上的 `1Gi` `ReadWriteOnce` 数据卷。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：幂等等待 PostgreSQL 就绪并创建 `jesse_db` 数据库。
 - **ConfigMap（`${{ defaults.app_name }}`）**：存放引导脚本，挂载至 `/etc/jesse/bootstrap.sh`（`subPath: vn-etcvn-jessevn-bootstrapvn-sh`）。
 - **持久化存储卷（`vn-home`）**：挂载于 `/home` 的 `1Gi` `ReadWriteOnce` PVC，持久化保存策略代码、`.env`、`AGENTS.md`、`pyrightconfig.json`、鉴权密钥与日志。

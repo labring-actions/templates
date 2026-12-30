@@ -45,7 +45,7 @@ LibreDesk 为客服团队提供一个自托管工作空间来管理客户会话�
 - **`prepare-data` init 容器**：以 UID/GID `1000:1000` 运行 BusyBox，在 LibreDesk bootstrap 或服务启动前，于持久卷上创建 `/data/uploads`。
 - **`bootstrap` init 容器**：使用固定版本的 LibreDesk 镜像，依次执行 `./libredesk --install --idempotent-install --yes` 与 `./libredesk --upgrade --yes`。在全新数据库上，它会安装数据库结构、使用 `LIBREDESK_SYSTEM_USER_PASSWORD` 创建 `System` 用户，并执行全部内置迁移；后续启动时安装步骤会跳过，结构已是最新时升级步骤也无需执行。
 - **LibreDesk 服务容器（`${{ defaults.app_name }}`）**：在端口 `9000` 上从 `/libredesk` 运行 `./libredesk`。它从生成的 ConfigMap 读取 `/libredesk/config.toml`，将上传文件保存到 `/data/uploads`，并通过 KubeBlocks Secret 与 Service DNS 名称连接 PostgreSQL 和 Redis。
-- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：一个 `postgresql-16.4.0` Cluster，包含一个 `postgresql` 组件、专用 ServiceAccount、Role、RoleBinding、一个 1Gi 的 `openebs-backup` 数据卷，以及标准 `50m/51Mi` 至 `500m/512Mi` 资源档位。
+- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：一个 `postgresql-16.4.0` Cluster，包含一个 `postgresql` 组件、由 KubeBlocks 自动管理的 Pod RBAC、一个 1Gi 的 `openebs-backup` 数据卷，以及标准 `50m/51Mi` 至 `500m/512Mi` 资源档位。
 - **`pg-init` Job（`${{ defaults.app_name }}-pg-init`）**：使用 `pg_isready` 等待 PostgreSQL，当非默认数据库 `libredesk` 不存在时创建它，并验证数据库连接。它使用 PostgreSQL 16.4 Alpine 客户端镜像，以 UID/GID `1000:1000` 运行，并从 KubeBlocks 连接 Secret 读取凭据。
 - **KubeBlocks Redis 集群（`${{ defaults.app_name }}-redis`）**：一个 `redis-7.2.7` Cluster，设置 `topology: replication`，包含一个 `redis` 组件和一个 `redis-sentinel` 组件，各自拥有 1Gi `openebs-backup` 卷与标准 `50m/51Mi` 至 `500m/512Mi` 资源档位。Redis 为 LibreDesk 提供队列、缓存与实时协作能力。
 - **生成的 ConfigMap（`${{ defaults.app_name }}`）**：在 `vn-configvn-toml` 键中保存完整的 LibreDesk TOML 配置，包括公网 `root_url`、上传提供方、PostgreSQL/Redis 默认值、工作线程数量、速率限制与应用会话设置。它通过 `subPath` 只读挂载到 `/libredesk/config.toml`。

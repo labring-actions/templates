@@ -50,7 +50,7 @@ LogTide 使用模板内置服务即可运行，无需外部数据库、Redis 或
 - **后端 init 容器**：`wait-for-postgres` 通过 KubeBlocks 连接 Secret 轮询 `logtide` 数据库，最多等待六分钟。
 - **Worker Deployment**：一个官方 LogTide 后端容器，以 `worker` 参数启动；运行 graphile-worker 任务，包括告警、Sigma 检测、事件聚合、保留期清理、通知、Webhook、日志管道和摘要生成。
 - **Worker init 容器**：同样的 `wait-for-postgres` 门禁确保数据库可达后才启动 Worker。
-- **KubeBlocks PostgreSQL 集群**：PostgreSQL 16.16 与 TimescaleDB 2.20.0，一个副本，数据目录使用 1Gi 卷，启用 `timescale` 许可证，并包含供 KubeBlocks 管理的 ServiceAccount、Role 和 RoleBinding。
+- **KubeBlocks PostgreSQL 集群**：PostgreSQL 16.16 与 TimescaleDB 2.20.0，一个副本，数据目录使用 1Gi 卷，启用 `timescale` 许可证，并由 KubeBlocks 自动管理最小权限 Pod RBAC。
 - **`pg-init` Job**：等待 PostgreSQL 就绪，在缺失时创建 `logtide` 数据库，并安装 `timescaledb`、`uuid-ossp` 和 `pgcrypto` 扩展。
 - **可写数据卷**：后端与 Worker 各自在 `/app/packages/backend/data` 挂载独立的 1Gi PersistentVolumeClaim，用于 GeoLite2、IPsum、NetAPI 缓存和 Source Map。
 - **应用 Service**：ClusterIP Service 在命名空间内暴露 nginx `80`、前端 `3000`、后端 `8080`，以及 KubeBlocks PostgreSQL `5432` 和 pgbouncer `6432` 端口。

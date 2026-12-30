@@ -36,7 +36,7 @@ Sealos 线上实测验证四个公网入口均返回 HTTP `200`，`oa.js` 正常
 
 ### 架构组件
 
-- **KubeBlocks PostgreSQL（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 集群（含 ServiceAccount/Role/RoleBinding 及 `1Gi` `openebs-backup` 存储），存放控制台元数据、登录会话、站点与 API 密钥。
+- **KubeBlocks PostgreSQL（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 集群（由 KubeBlocks 自动管理 Pod RBAC，含 `1Gi` `openebs-backup` 存储），存放控制台元数据、登录会话、站点与 API 密钥。
 - **PostgreSQL 初始化 Job（`${{ defaults.app_name }}-pg-init`）**：使用 `public.ecr.aws/docker/library/postgres:16.4-alpine` 等待数据库就绪并幂等创建 `openanalytics` 库。
 - **KubeBlocks Redis（`${{ defaults.app_name }}-redis`）**：托管 `redis-7.2.7` 复制集群（`redis` + `redis-sentinel`，实测 `maxmemory-policy: noeviction`、`appendonly: yes`），DB `/0` 承接持久队列、DB `/1` 承接实时缓存。
 - **ClickHouse StatefulSet 与 Service（`${{ defaults.app_name }}-clickhouse`）**：运行 `ghcr.io/openlabs-so/openanalytics/clickhouse:v0.8.0`，配置四套最小权限角色（`oa_ingest`、`oa_read`、`oa_maintenance`、`oa_migration`），暴露 HTTP `8123`、TCP `9000` 并挂载 `1Gi` `/var/lib/clickhouse`。

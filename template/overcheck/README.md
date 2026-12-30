@@ -6,7 +6,7 @@ Overcheck is an open-source, API-first uptime monitoring platform with status pa
 
 ## About Hosting Overcheck
 
-The template creates an Overcheck StatefulSet, a KubeBlocks PostgreSQL 16.4 cluster with a dedicated PostgreSQL volume, database RBAC, an application Service, a TLS Ingress, and a Sealos App entry. One Overcheck process runs the server-rendered dashboard, REST API, check scheduler, alert dispatcher, and public status-page renderer. PostgreSQL stores users, sessions, monitors, check history, alert channels, status pages, and incidents.
+The template creates an Overcheck StatefulSet, a KubeBlocks PostgreSQL 16.4 cluster with a dedicated PostgreSQL volume, an application Service, a TLS Ingress, and a Sealos App entry. One Overcheck process runs the server-rendered dashboard, REST API, check scheduler, alert dispatcher, and public status-page renderer. PostgreSQL stores users, sessions, monitors, check history, alert channels, status pages, and incidents.
 
 Overcheck authenticates users with email and password and HTTP-only session cookies. A fresh deployment has no default account or fixed password: the first visitor to `/login` receives the setup form, and the account created there becomes the administrator. The template sets `SECURE_COOKIES=true` for the generated HTTPS Ingress, retains 90 days of check history, and applies the `Asia/Shanghai` timezone.
 
@@ -43,7 +43,6 @@ Overcheck is API-first: every dashboard write goes through the same REST API doc
 **Architecture Components:**
 
 - **Template CR (`Template/overcheck`)**: Defines the title, repository URL, localized descriptions, README links, icon, screenshot, generated `app_name`, and generated `app_host`.
-- **Database RBAC (`${{ defaults.app_name }}-pg`)**: Creates a ServiceAccount, namespace-scoped Role, and RoleBinding for the KubeBlocks PostgreSQL components.
 - **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Runs PostgreSQL `16.4.0` with one replica, a `1Gi` ReadWriteOnce claim on `openebs-backup`, and a generated connection Secret named `${{ defaults.app_name }}-pg-conn-credential`.
 - **Overcheck StatefulSet (`${{ defaults.app_name }}`)**: Runs one replica with `revisionHistoryLimit: 1`, a fixed single-replica Launchpad annotation, and a `wait-for-postgresql` init container.
 - **Overcheck container (`${{ defaults.app_name }}`)**: Runs `ghcr.io/overcheck/overcheck:v0.1.1` as non-root UID/GID `1000`, listens on `3000/tcp`, and serves the dashboard, REST API, status pages, scheduler, and alert dispatcher.
@@ -79,7 +78,7 @@ Live Sealos validation on 2026-12-17 completed first-administrator setup, logout
 
 Sealos is an AI-assisted cloud operating system built on Kubernetes. It supplies the compute, database lifecycle, persistent storage, public HTTPS, and operations layer for a self-hosted Overcheck instance:
 
-- **One-click deployment**: Create Overcheck, PostgreSQL, database RBAC, a persistent claim, TLS Ingress, and the App entry from one template.
+- **One-click deployment**: Create Overcheck, PostgreSQL, a persistent claim, TLS Ingress, and the App entry from one template.
 - **Managed Kubernetes foundation**: Let KubeBlocks and Sealos handle database resources, Services, Secrets, storage claims, rollouts, and Pod recovery.
 - **Public HTTPS by default**: Use the generated hostname and certificate for secure session cookies and public status pages.
 - **Persistent storage**: Keep monitors, accounts, alert channels, status pages, and check history in PostgreSQL on a claim that survives Pod replacement.
@@ -89,7 +88,7 @@ Sealos is an AI-assisted cloud operating system built on Kubernetes. It supplies
 ## Deployment Guide
 
 1. Open the [Overcheck template](https://sealos.io/products/app-store/overcheck) and click **Deploy Now**.
-2. Keep the generated application name and public host, then submit the deployment. The template creates Overcheck, PostgreSQL, database RBAC, the TLS Ingress, and the App entry.
+2. Keep the generated application name and public host, then submit the deployment. The template creates Overcheck, PostgreSQL, the TLS Ingress, and the App entry.
 3. A typical deployment completes in 2-3 minutes. Follow the KubeBlocks Cluster, StatefulSet, Pods, Services, Ingress, and claim in Canvas.
 4. Wait for the PostgreSQL Cluster to report `Running`, the Overcheck Pod to report `1/1 Running` with zero restarts, and the `1Gi` claim to report `Bound`.
 5. Open the App card or the generated HTTPS address. A fresh deployment opens `/login` with the **Set up Overcheck** form.

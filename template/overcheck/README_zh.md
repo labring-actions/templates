@@ -6,7 +6,7 @@ Overcheck 是一个开源、API 优先的正常运行时间监控平台，支持
 
 ## 关于托管 Overcheck
 
-模板会创建一个 Overcheck StatefulSet、一个带独立 PostgreSQL 卷的 KubeBlocks PostgreSQL 16.4 集群、数据库 RBAC、一个应用 Service、一个 TLS Ingress 和一个 Sealos 应用入口。单个 Overcheck 进程提供服务器渲染的管理面板、REST API、检查调度器、告警分发器和公开状态页渲染器。PostgreSQL 保存用户、会话、监控项、检查历史、告警渠道、状态页和事件。
+模板会创建一个 Overcheck StatefulSet、一个带独立 PostgreSQL 卷的 KubeBlocks PostgreSQL 16.4 集群、一个应用 Service、一个 TLS Ingress 和一个 Sealos 应用入口。单个 Overcheck 进程提供服务器渲染的管理面板、REST API、检查调度器、告警分发器和公开状态页渲染器。PostgreSQL 保存用户、会话、监控项、检查历史、告警渠道、状态页和事件。
 
 Overcheck 使用电子邮箱、密码和 HttpOnly 会话 Cookie 进行认证。全新部署没有默认账户或固定密码：第一个访问 `/login` 的访客会看到初始化表单，在此创建的账户成为管理员。模板为生成的 HTTPS Ingress 设置 `SECURE_COOKIES=true`，保留 90 天检查历史，并使用 `Asia/Shanghai` 时区。
 
@@ -43,7 +43,6 @@ Overcheck 以 API 优先：管理面板的每次写入都经过 `/api/docs` 所�
 **架构组件：**
 
 - **Template CR（`Template/overcheck`）**：定义标题、仓库 URL、双语描述、README 链接、图标、截图、自动生成的 `app_name` 和自动生成的 `app_host`。
-- **数据库 RBAC（`${{ defaults.app_name }}-pg`）**：为 KubeBlocks PostgreSQL 组件创建 ServiceAccount、命名空间级 Role 和 RoleBinding。
 - **KubeBlocks PostgreSQL Cluster（`${{ defaults.app_name }}-pg`）**：运行单副本 PostgreSQL `16.4.0`，在 `openebs-backup` 上使用一个 `1Gi` ReadWriteOnce 声明，并生成名为 `${{ defaults.app_name }}-pg-conn-credential` 的连接 Secret。
 - **Overcheck StatefulSet（`${{ defaults.app_name }}`）**：运行单个副本，设置 `revisionHistoryLimit: 1`，固定 Launchpad 单副本注解，并包含一个 `wait-for-postgresql` 初始化容器。
 - **Overcheck 容器（`${{ defaults.app_name }}`）**：以非 root UID/GID `1000` 运行 `ghcr.io/overcheck/overcheck:v0.1.1`，监听 `3000/tcp`，提供管理面板、REST API、状态页、调度器和告警分发器。
@@ -79,7 +78,7 @@ Overcheck 以 API 优先：管理面板的每次写入都经过 `/api/docs` 所�
 
 Sealos 是构建在 Kubernetes 上的 AI 辅助云操作系统，为自托管 Overcheck 实例提供计算、数据库生命周期、持久存储、公网 HTTPS 和运维能力：
 
-- **一键部署**：通过一个模板创建 Overcheck、PostgreSQL、数据库 RBAC、持久卷声明、TLS Ingress 和应用入口。
+- **一键部署**：通过一个模板创建 Overcheck、PostgreSQL、持久卷声明、TLS Ingress 和应用入口。
 - **托管 Kubernetes 基础**：由 KubeBlocks 和 Sealos 处理数据库资源、Service、Secret、存储声明、发布和 Pod 恢复。
 - **默认公网 HTTPS**：使用自动生成的主机名和证书保障安全会话 Cookie 和公开状态页。
 - **持久化存储**：把监控项、账户、告警渠道、状态页和检查历史保存在可跨 Pod 替换保留的 PostgreSQL 声明中。
@@ -89,7 +88,7 @@ Sealos 是构建在 Kubernetes 上的 AI 辅助云操作系统，为自托管 Ov
 ## 部署指南
 
 1. 打开 [Overcheck 模板](https://sealos.io/products/app-store/overcheck) 并点击 **Deploy Now**。
-2. 保留自动生成的应用名和公网主机，然后提交部署。模板会创建 Overcheck、PostgreSQL、数据库 RBAC、TLS Ingress 和应用入口。
+2. 保留自动生成的应用名和公网主机，然后提交部署。模板会创建 Overcheck、PostgreSQL、TLS Ingress 和应用入口。
 3. 典型部署在 2-3 分钟内完成。在 Canvas 中查看 KubeBlocks Cluster、StatefulSet、Pod、Service、Ingress 和声明状态。
 4. 等待 PostgreSQL Cluster 显示 `Running`，Overcheck Pod 显示 `1/1 Running` 且重启次数为零，并且 `1Gi` 声明显示 `Bound`。
 5. 打开应用卡片或自动生成的 HTTPS 地址。全新部署会打开 `/login` 并显示 **Set up Overcheck** 表单。

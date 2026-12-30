@@ -53,7 +53,7 @@ Maxun 是一个开源无代码网页数据平台，用于记录浏览器操作�
 
 - **Template CR（`Template/maxun`）**：声明 `Maxun` 标题、官网 `https://www.maxun.dev/`、GitHub 仓库、中英文描述、Logo、官网截图、中英文 README 链接、`ai` 与 `tool` 分类、自动生成的 `app_name` 与 `app_host` 默认值，以及四个自动生成的密钥默认值（`jwt_secret`、`encryption_key`、`session_secret`、`browser_service_token`）。模板不定义面向用户的输入，所有运行时凭据和 URL 均在部署时生成。
 - **私有 ObjectStorageBucket（`${{ defaults.app_name }}`）**：申请一个 `policy: private` 的 Sealos 对象存储 Bucket。模板将其标记为应用部署管理资源，并通过平台生成的 Secret 提供访问凭据和 Bucket 名称。
-- **KubeBlocks PostgreSQL Cluster 与 RBAC（`${{ defaults.app_name }}-pg`）**：创建 ServiceAccount、Role、RoleBinding 和一个 `apps.kubeblocks.io/v1alpha1` Cluster，使用 `postgresql-16.4.0`、`clusterDefinitionRef: postgresql`、一个 `postgresql` 组件副本、`disableExporter: true`、`enabledLogs: [running]`、`switchPolicy.type: Noop`、`terminationPolicy: Delete`、优先 Pod 反亲和与 SharedNode 租户策略。Cluster 通过 `openebs-backup` 上的 `1Gi` ReadWriteOnce 卷模板创建 PVC `data-<app_name>-pg-postgresql-0`。
+- **KubeBlocks PostgreSQL Cluster（`${{ defaults.app_name }}-pg`）**：创建一个 `apps.kubeblocks.io/v1alpha1` Cluster，使用 `postgresql-16.4.0`、`clusterDefinitionRef: postgresql`、一个 `postgresql` 组件副本、`disableExporter: true`、`enabledLogs: [running]`、`switchPolicy.type: Noop`、`terminationPolicy: Delete`、优先 Pod 反亲和与 SharedNode 租户策略。Cluster 通过 `openebs-backup` 上的 `1Gi` ReadWriteOnce 卷模板创建 PVC `data-<app_name>-pg-postgresql-0`。
 - **PostgreSQL 初始化 Job（`${{ defaults.app_name }}-pg-init`）**：使用 `public.ecr.aws/docker/library/postgres:16.4-alpine` 作为 UID/GID `70:70` 运行的加固型一次性 `batch/v1` Job。它等待 `pg_isready` 成功、验证连接，并在数据库 `maxun` 不存在时创建该数据库。Job 设置 `backoffLimit: 5`、`activeDeadlineSeconds: 600` 与 `ttlSecondsAfterFinished: 300`。
 - **应用 ConfigMap（`${{ defaults.app_name }}`）**：保存前端启动脚本。脚本将 `/app/build` 复制到 `/tmp/maxun-build`，用运行时 `BACKEND_URL` 替换构建时的 `__VITE_BACKEND_URL__` 占位符，然后以 `HOME=/tmp` 在 `5173` 端口执行 `serve -s`。
 - **S3 兼容代理 ConfigMap（`${{ defaults.app_name }}-s3-proxy`）**：保存 `server.js`，这是一个使用 `minio` 客户端访问 `object-storage.objectstorage-system.svc.cluster.local:80` 的 Node.js 代理。它将 `maxun-run-screenshots/<key>`、`maxun-documents/<key>` 等逻辑 Bucket 路径映射到单个私有 Bucket，请求体超过 `64MiB` 时返回 HTTP `413`，提供 `/healthz`，对私有 Bucket/Object 操作要求包含已配置 Access Key 的 AWS4-HMAC-SHA256 Authorization 头，并且只允许对 `/maxun-public/maxun-run-screenshots/...` 执行 GET/HEAD，响应带 `Cache-Control: private, max-age=300`。
@@ -65,7 +65,7 @@ Maxun 是一个开源无代码网页数据平台，用于记录浏览器操作�
 - **应用 Service**：四个 ClusterIP Service 分别暴露 `<app_name>` 的 `80 -> 5173`、`<app_name>-backend` 的 `80 -> 8080`、`<app_name>-s3-proxy` 的 `80 -> 8080`，以及 `<app_name>-browser` 的 `3001 -> ws` 与 `3002 -> health`。
 - **公网 Ingress**：四个 TLS Ingress 使用生成的域名与 `${{ SEALOS_CERT_SECRET_NAME }}`，强制跳转 HTTPS，允许 `32m` 请求体，并设置 300 秒代理超时。`<app_name>` 将 `/` 转发到前端；`<app_name>-backend` 将 `/auth`、`/storage`、`/record`、`/workflow`、`/robot`、`/proxy`、`/api-docs`、`/api` 与 `/webhook` 转发到后端；`<app_name>-backend-ws` 将 `/socket.io` 以 WebSocket 协议转发并设置 3600 秒超时；`<app_name>-s3-proxy` 将 `/maxun-public` 转发到内部 S3 代理。
 - **Sealos App 入口（`${{ defaults.app_name }}`）**：创建一个 `link` 类型、名称为 `Maxun`、`displayType: normal` 的 App，使用生成的 HTTPS URL，使模板出现在 Launchpad、Desktop 与 Canvas。
-- **运行时资源清单**：一个 `Template`、一个私有 `ObjectStorageBucket`、一个带三个 RBAC 资源的 KubeBlocks `Cluster`、一个 `pg-init` Job、两个 ConfigMap、三个 Deployment、一个 StatefulSet、两个持久化卷、四个 Service、四个 Ingress 与一个 App 入口。模板不创建独立 Secret、Redis、消息队列、CronJob 或 HorizontalPodAutoscaler。
+- **运行时资源清单**：一个 `Template`、一个私有 `ObjectStorageBucket`、一个 KubeBlocks `Cluster`、一个 `pg-init` Job、两个 ConfigMap、三个 Deployment、一个 StatefulSet、两个持久化卷、四个 Service、四个 Ingress 与一个 App 入口。模板不创建独立 Secret、Redis、消息队列、CronJob 或 HorizontalPodAutoscaler。
 
 **配置：**
 
@@ -81,7 +81,7 @@ Maxun 是一个开源无代码网页数据平台，用于记录浏览器操作�
 - **健康探针**：前端与后端使用 HTTP `GET /`，超时 3 秒。前端启动探针每 5 秒执行、失败阈值 `30`；后端每 5 秒、失败阈值 `40`；就绪探针每 10 秒执行、阈值 `3`；存活探针每 30 秒执行、阈值 `3`。S3 代理调用 `GET /healthz`；浏览器调用端口 `3002` 的 `GET /health`，启动失败阈值 `40`。PostgreSQL 由 KubeBlocks 管理探针，在线 Pod 显示 `4/4` 组件就绪。
 - **启动、时区与遥测**：后端设置 `NODE_ENV=production`、`TZ=Asia/Shanghai`、`MAXUN_TELEMETRY=false`、`LOGS_PATH=/tmp`、`HOME=/tmp`、`CI=true` 与 `CONTAINER=true`。前端在容器启动时重写 Vite 后端 URL。`v0.1.2` 启动日志提示 `/app/crontab` 未找到且 OS cron 被禁用，计划任务实际由 PostgreSQL 驱动的计划任务进程执行。
 - **持久化路径**：`data-<app_name>-pg-postgresql-0` 是 `openebs-backup` 上的 `1Gi` ReadWriteOnce 卷，作为 PostgreSQL 数据目录；`vn-devvn-shm-<app_name>-browser-0` 是 `openebs-backup` 上的 `1Gi` ReadWriteOnce 卷，挂载到浏览器 Pod 的 `/dev/shm`。其他应用容器保持代码与运行时文件在镜像或 `/tmp` 中。
-- **运行时安全**：所有工作负载 Pod 均禁用 ServiceAccount Token 自动挂载，以非 root 运行，设置 `allowPrivilegeEscalation: false`，丢弃所有 Linux Capability，并启用 `RuntimeDefault` seccomp。前端、后端、S3 代理与浏览器使用 UID/GID `1000:1000` 与 `fsGroup: 1000`；PostgreSQL 辅助容器使用 UID/GID `70:70`。只有 KubeBlocks Cluster 会临时创建自身的 ServiceAccount、Role 与 RoleBinding。
+- **运行时安全**：所有工作负载 Pod 均禁用 ServiceAccount Token 自动挂载，以非 root 运行，设置 `allowPrivilegeEscalation: false`，丢弃所有 Linux Capability，并启用 `RuntimeDefault` seccomp。前端、后端、S3 代理与浏览器使用 UID/GID `1000:1000` 与 `fsGroup: 1000`；PostgreSQL 辅助容器使用 UID/GID `70:70`。PostgreSQL Cluster 的最小权限数据库 Pod RBAC（绑定 `kubeblocks-cluster-pod-role` 的 `kb-<cluster>`）由 KubeBlocks 自动管理，并在删除集群时自动清理。
 
 **资源分配：**
 

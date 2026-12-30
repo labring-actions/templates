@@ -46,7 +46,7 @@ Yamtrack 在一个 StatefulSet 中运行，监听 `8000` 端口。容器通过 S
 - **seed-watch-regions 初始化容器**：在应用启动前把内置 TMDB 区域列表写入 Django Redis 缓存，并在托管 Redis 就绪前自动重试。
 - **watch-regions ConfigMap**：保存区域列表和缓存写入脚本，以只读方式挂载到 `/config`。
 - **Yamtrack 数据卷**：1Gi ReadWriteOnce 卷挂载到 `/yamtrack/db`，保存 `db.sqlite3`、SQLite 附属文件、会话、媒体记录、列表和日历状态。
-- **Redis Cluster**：KubeBlocks Redis 7.2.7，包含一个 `redis` 副本和一个 `redis-sentinel` 副本，并创建 ServiceAccount、命名空间 Role、RoleBinding 和每个组件各一个 1Gi 卷。
+- **Redis Cluster**：KubeBlocks Redis 7.2.7，包含一个 `redis` 副本和一个 `redis-sentinel` 副本，由 KubeBlocks 自动管理最小权限 Pod RBAC，并为每个组件各挂载一个 1Gi 卷。
 - **Redis 凭据**：KubeBlocks 生成密码 Secret，供 Yamtrack 和缓存初始化容器读取。
 - **Service**：ClusterIP 的 `80` 端口转发到应用 Pod 的命名 `http` 端口。
 - **Ingress**：Sealos 管理的 HTTPS 域名，请求体上限 32Mi，扩大请求头缓冲区，代理超时 300 秒，并为常见静态资源设置 30 天缓存。

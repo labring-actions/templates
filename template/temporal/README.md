@@ -22,7 +22,7 @@ One public HTTPS Ingress opens the Temporal Web UI through Nginx Basic Authentic
 
 ## Dependencies for Hosting Temporal
 
-The template includes the Temporal Deployment, Web UI and Nginx containers, KubeBlocks PostgreSQL, three bootstrap Jobs, one dependency init container, two Services, the HTTPS Ingress, the App entry, workspace RBAC, and the Nginx ConfigMap. A modern browser is sufficient for Web UI access, and Temporal SDKs connect to the internal gRPC Service.
+The template includes the Temporal Deployment, Web UI and Nginx containers, KubeBlocks PostgreSQL, three bootstrap Jobs, one dependency init container, two Services, the HTTPS Ingress, the App entry, and the Nginx ConfigMap. A modern browser is sufficient for Web UI access, and Temporal SDKs connect to the internal gRPC Service.
 
 The cluster needs Docker Hub access for the Temporal images and Sealos registry access for the PostgreSQL image. No external database is required. Workers need network access to the internal gRPC Service in the same workspace namespace.
 

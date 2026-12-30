@@ -46,7 +46,6 @@ Epure 是面向小型软件团队的开源错误监控平台，兼容 Sentry SDK
 **架构组件：**
 
 - **Template CR（`Template/epure`）**：定义标题、官网和仓库、双语描述、README 链接、图标、截图、自动生成的 `app_name` 和 `app_host`。
-- **数据库 RBAC（`${{ defaults.app_name }}-pg`）**：为 KubeBlocks 数据库组件创建 ServiceAccount、命名空间级 Role 和 RoleBinding。
 - **KubeBlocks PostgreSQL Cluster（`${{ defaults.app_name }}-pg`）**：运行一个 PostgreSQL `16.4.0` 副本，在 `openebs-backup` 上使用一个 `1Gi` ReadWriteOnce 数据声明，并生成名为 `${{ defaults.app_name }}-pg-conn-credential` 的连接 Secret。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：使用 `postgres:16.4-alpine` 等待 PostgreSQL，创建或更新 `epure` 登录角色，在数据库不存在时创建 `epure` 数据库，并设置数据库所有者。它从 KubeBlocks 连接 Secret 读取主机、端口、用户名和密码。
 - **Epure StatefulSet（`${{ defaults.app_name }}`）**：运行一个副本，使用 `revisionHistoryLimit: 1` 和固定的 Launchpad 最小、最大副本注解。`wait-for-epure-database` 初始化容器会在应用启动前确认 `epure` 角色能够查询 `epure` 数据库。

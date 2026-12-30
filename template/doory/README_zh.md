@@ -38,7 +38,7 @@ Sealos 线上实测确认：`doory-pg` 状态为 `Running`，StatefulSet 零重�
 **架构组件：**
 
 - **Template CR（`Template/doory`）**：定义元数据、图标、截图、README 链接、`tool` 与 `frontend` 分类、自动生成的 `app_name` 与 `app_host`，以及随机生成的 64 位 `django_secret_key`。
-- **PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：单副本 KubeBlocks PostgreSQL `16.4.0` 集群，使用 `openebs-backup` 上的 `1Gi` ReadWriteOnce 卷，并配套 ServiceAccount、Role 与 RoleBinding。
+- **PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：单副本 KubeBlocks PostgreSQL `16.4.0` 集群，使用 `openebs-backup` 上的 `1Gi` ReadWriteOnce 卷，并由 KubeBlocks 自动管理最小权限 Pod RBAC。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：使用固定摘要的 `docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c`，通过 `pg_isready` 等待数据库就绪并幂等创建 `doory` 数据库。
 - **StatefulSet（`${{ defaults.app_name }}`）**：单副本运行 `ghcr.io/shaongitbd/doory:0.4.1@sha256:71d6d25b841734751f1e25c3d94095e56fc69a5cce72fa20feaa2e3ad0bd57a1`，并通过 `wait-for-pg` 初始化容器等待 `doory` 库可用后启动。
 - **持久化卷（`vn-appvn-media`、`vn-appvn-exports`）**：两个 `1Gi` ReadWriteOnce 卷分别挂载到 `/app/media` 与 `/app/exports`。`/dev/shm` 直接使用容器运行时默认可写 `tmpfs`，确保非特权 `doory` 用户可以顺利写入 `gunicorn` 的 `--worker-tmp-dir /dev/shm`。

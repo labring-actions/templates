@@ -57,8 +57,6 @@ The template does not configure outbound email. Lalabase works without SMTP: the
 - **`wait-for-pgvector` init container**: gates the `setup` Job until the `vector` extension exists in the `lalabase` database.
 - **`wait-for-postgres` init container**: gates the application Pod until pgvector is present and the `beusers` table contains an administrator.
 - **`wait-for-redis` init container**: gates the application Pod until Redis answers `PING` with the generated password.
-- **PostgreSQL RBAC**: a dedicated ServiceAccount, Role, and RoleBinding for the KubeBlocks PostgreSQL provider.
-- **Redis RBAC**: a dedicated ServiceAccount, Role, and RoleBinding for the KubeBlocks Redis provider.
 - **Service**: a ClusterIP Service maps port `80` to the named `http` container port `3000`.
 - **Root Ingress**: publishes `https://<app_host>.<Sealos domain>` with TLS, a `32m` request-body limit, 64k proxy buffers, 300-second read and send timeouts, and a 30-day cache rule for static assets.
 - **WebSocket Ingress**: publishes `/cable` on the same host with `backend-protocol: WS`, a `32m` request-body limit, and 3600-second read and send timeouts for Action Cable.

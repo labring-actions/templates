@@ -56,7 +56,6 @@ ComicVine provides the default metadata source for covers, synopses, creators, a
 - **Redis credentials**: the `<app-name>-redis-redis-account-default` Secret supplies the generated password to `REDIS_PASSWORD` and `OMNIBUS_REDIS_URL`.
 - **Optional PostgreSQL Cluster**: a KubeBlocks `postgresql` Cluster on `postgresql-16.4.0` with one replica, a 1Gi data volume, the `Noop` switch policy, and exporter disabled.
 - **`pg-init` Job**: waits for PostgreSQL and creates the `omnibus` database when absent.
-- **PostgreSQL RBAC**: dedicated ServiceAccounts, Roles, and RoleBindings for the Redis and PostgreSQL providers.
 - **Service**: a ClusterIP Service maps port `80` to the named `http` container port `3000`.
 - **Root Ingress**: publishes `https://<app_host>.<Sealos domain>` with TLS, a `32m` request-body limit, 64k proxy buffers, 300-second read and send timeouts, and a 30-day cache rule for images and static assets.
 - **Sealos App entry**: an `app.sealos.io/v1` link resource opens the generated HTTPS URL from the Sealos desktop and Launchpad.

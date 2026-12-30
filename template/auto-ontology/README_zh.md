@@ -31,7 +31,7 @@ Auto Ontology 是 NVIDIA 开源的企业级语义层平台，可基于数据库�
 
 **架构组件：**
 
-- **PostgreSQL（`-pg`）**：KubeBlocks `postgresql-16.4.0` 单副本集群，挂载 `1Gi` `openebs-backup` 持久卷，并配套 RBAC（`ServiceAccount`、`Role`、`RoleBinding`）。
+- **PostgreSQL（`-pg`）**：KubeBlocks `postgresql-16.4.0` 单副本集群，挂载 `1Gi` `openebs-backup` 持久卷，并由 KubeBlocks 自动管理最小权限 Pod RBAC。
 - **数据库初始化 Job（`-pg-init`）**：创建 `auto_ontology` 数据库、启用 `vector` 扩展（`pgvector 0.8.0`）并准备 `frontend` 与 `vdb` Schema。
 - **后端迁移 Job（`-backend-migrate`）**：运行 `nvcr.io/nvidia/auto-ontology:1.5.0 migrate`，将 Alembic 推进至 `9551aa9edbb4`（46 张 `public.*` 表）。
 - **前端迁移 Job（`-frontend-migrate`）**：运行 `nvcr.io/nvidia/auto-ontology-frontend:1.5.0` 的 `sh prisma/migrate.sh`，创建 20 张 `frontend.*` 表。

@@ -32,7 +32,7 @@ This template provisions a KubeBlocks PostgreSQL `16.4.0` cluster, a `-pg-init` 
 
 **Architecture Components:**
 
-- **PostgreSQL (`-pg`)**: KubeBlocks `postgresql-16.4.0` single-replica Cluster with a `1Gi` `openebs-backup` PVC and dedicated RBAC (`ServiceAccount`, `Role`, `RoleBinding`).
+- **PostgreSQL (`-pg`)**: KubeBlocks `postgresql-16.4.0` single-replica Cluster with a `1Gi` `openebs-backup` PVC and KubeBlocks-managed pod RBAC.
 - **Database init Job (`-pg-init`)**: Uses `postgres:16.4-alpine` to wait for PostgreSQL readiness and idempotently create the `openmetadata_db` database.
 - **Migration Job (`-migrate`)**: Waits for `openmetadata_db` and runs `./bootstrap/openmetadata-ops.sh -d migrate --force` to initialize the 233 PostgreSQL tables using the same `FERNET_KEY` as the server.
 - **OpenSearch (`-opensearch`)**: Single-replica StatefulSet running `opensearchproject/opensearch:3.10.1` on internal port `9200` with a `1Gi` `ReadWriteOnce` PVC mounted at `/usr/share/opensearch/data` (`fsGroup: 1000`, `node.store.allow_mmap=false`, `DISABLE_SECURITY_PLUGIN=true`).

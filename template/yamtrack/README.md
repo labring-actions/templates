@@ -46,7 +46,7 @@ A `seed-watch-regions` init container writes the TMDB watch-provider region list
 - **Seed-watch-regions init container**: Loads the bundled TMDB region list into the Django Redis cache before the application starts, with retries while the managed Redis service becomes ready.
 - **Watch-regions ConfigMap**: Stores the region list and the cache-seeding Python script mounted read-only at `/config`.
 - **Yamtrack data volume**: A 1Gi ReadWriteOnce volume at `/yamtrack/db` containing `db.sqlite3`, its SQLite sidecar files, sessions, tracked media, lists, and calendar state.
-- **Redis Cluster**: KubeBlocks Redis 7.2.7 with one `redis` replica and one `redis-sentinel` replica, one service account, one namespace Role, one RoleBinding, and a 1Gi volume for each component.
+- **Redis Cluster**: KubeBlocks Redis 7.2.7 with one `redis` replica and one `redis-sentinel` replica, KubeBlocks-managed pod RBAC, and a 1Gi volume for each component.
 - **Redis credentials**: KubeBlocks creates the password Secret consumed by Yamtrack and the cache-seeding init container.
 - **Service**: ClusterIP port `80` forwarding to the named `http` port on the application Pod.
 - **Ingress**: Sealos-managed HTTPS hostname with a 32Mi request-body limit, enlarged header buffers, 300-second proxy timeouts, and 30-day caching for common static assets.

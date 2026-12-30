@@ -22,7 +22,7 @@ Sealos 模板以单个 StatefulSet 运行 Databasement 一体化镜像。容器�
 
 ## Databasement 托管依赖
 
-模板包含 Databasement StatefulSet、迁移初始化容器、`1Gi` 持久卷、Service、HTTPS Ingress 和 Sealos App 入口。PostgreSQL 选项会额外创建 KubeBlocks RBAC、PostgreSQL 集群和数据库初始化 Job。
+模板包含 Databasement StatefulSet、迁移初始化容器、`1Gi` 持久卷、Service、HTTPS Ingress 和 Sealos App 入口。PostgreSQL 选项会额外创建 KubeBlocks PostgreSQL 集群和数据库初始化 Job。
 
 ### 部署依赖
 

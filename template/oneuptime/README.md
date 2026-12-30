@@ -35,7 +35,7 @@ Optional Playwright `browser-runner` and `NET_RAW` packet-capture capabilities a
 
 ### Architecture Components
 
-- **KubeBlocks PostgreSQL (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` Cluster with ServiceAccount/Role/RoleBinding and `1Gi` `openebs-backup` volume storing users, projects, monitors, incidents, and status page definitions.
+- **KubeBlocks PostgreSQL (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` Cluster with KubeBlocks-managed pod RBAC and `1Gi` `openebs-backup` volume storing users, projects, monitors, incidents, and status page definitions.
 - **PostgreSQL Init Job (`${{ defaults.app_name }}-pg-init`)**: Runs `public.ecr.aws/docker/library/postgres:16.4-alpine` to wait for KubeBlocks PG and idempotently create database `oneuptimedb`.
 - **KubeBlocks Redis (`${{ defaults.app_name }}-redis`)**: Managed `redis-7.2.7` replication Cluster (`redis` + `redis-sentinel`, `1Gi` each) backing BullMQ queues, locks, and caching.
 - **ClickHouse ConfigMap, StatefulSet & Service (`${{ defaults.app_name }}-clickhouse`)**: Runs `clickhouse/clickhouse-server:26.7.38.18` with embedded ClickHouse Keeper (`9181`/`9182`), 6-hour system log TTL rules, memory caps (`768MiB` server limit), HTTP `8123`, TCP `9000`, and `1Gi` `/var/lib/clickhouse`.

@@ -47,11 +47,11 @@ OpenStock 是一个自托管股票研究工作台，提供市场仪表盘、公�
 - **OpenStock Deployment（`${{ defaults.app_name }}`）**：运行一个应用副本，设置 `revisionHistoryLimit: 1`，并将 Launchpad 的最小和最大副本数固定为 `1`。Pod 禁用 ServiceAccount Token 挂载，采用 `RuntimeDefault` seccomp，禁止权限提升并移除全部 Linux capabilities。
 - **OpenStock 容器（`${{ defaults.app_name }}`）**：运行固定版本的 Next.js 镜像，在 `3000/tcp` 上监听名为 `http` 的端口，并提供营销页面、注册与登录路由、仪表盘、自选列表、股票页面、个人资料和公开股票页面。
 - **KubeBlocks MongoDB Cluster（`${{ defaults.app_name }}-mongo`）**：以 `mongodb-8.0.4` 组件运行一个副本，资源上限为 `500m` CPU / `512Mi` 内存，请求为 `50m` CPU / `51Mi` 内存，并使用 `openebs-backup` StorageClass 提供一个 1Gi ReadWriteOnce `data` 存储声明。其 `Delete` 终止策略会在部署删除时移除数据库资源，因此删除前应先创建备份。
-- **MongoDB 凭据与 RBAC**：模板为 KubeBlocks 创建专用 ServiceAccount、Role 和 RoleBinding，并从 Secret `${{ defaults.app_name }}-mongo-mongodb-account-root` 读取 root 密码。URI 指向 `${{ defaults.app_name }}-mongo-mongodb` Service 的 `27017` 端口，使用数据库 `openstock` 和 `authSource=admin`。
+- **MongoDB 凭据与 RBAC**：KubeBlocks 自动管理最小权限数据库 Pod RBAC（绑定 `kubeblocks-cluster-pod-role` 的 `kb-<cluster>`）并在删除集群时自动清理。应用从 Secret `${{ defaults.app_name }}-mongo-mongodb-account-root` 读取 root 密码。URI 指向 `${{ defaults.app_name }}-mongo-mongodb` Service 的 `27017` 端口，使用数据库 `openstock` 和 `authSource=admin`。
 - **应用 Service（`${{ defaults.app_name }}`）**：ClusterIP Service 暴露 `80/tcp` 端口 `http`，并转发到容器端口 `3000/tcp`。
 - **根 Ingress（`${{ defaults.app_name }}`）**：通过托管 TLS 发布 `https://<app-host>.<Sealos domain>`，启用 HTTP 到 HTTPS 跳转、32Mi 请求体、64k 缓冲区、300 秒代理读写超时，以及常见静态资源扩展名的 30 天缓存。
 - **Sealos App 入口（`${{ defaults.app_name }}`）**：从 Launchpad 和 Sealos Desktop 打开自动生成的 HTTPS 根 URL。
-- **运行时清单**：渲染后的模板包含一个 Deployment、一个带 1Gi 存储声明的单副本 MongoDB 集群、一个 Service、一个 Ingress、一个 App 入口和 KubeBlocks RBAC 资源。模板不创建 init 容器、Job、CronJob、sidecar、Redis、对象存储桶或本地应用数据卷。
+- **运行时清单**：渲染后的模板包含一个 Deployment、一个带 1Gi 存储声明的单副本 MongoDB 集群、一个 Service、一个 Ingress 和一个 App 入口。模板不创建 init 容器、Job、CronJob、sidecar、Redis、对象存储桶或本地应用数据卷。
 
 **配置：**
 
@@ -80,7 +80,7 @@ OpenStock 是一个自托管股票研究工作台，提供市场仪表盘、公�
 
 Sealos 是基于 Kubernetes 的 AI 辅助云操作系统，通过一个界面提供 OpenStock 所需的计算、数据库、存储、网络和运维能力：
 
-- **一键部署**：通过一个模板创建 Web Deployment、KubeBlocks MongoDB 集群、凭据、RBAC、持久化存储声明、Service、Ingress 和 App 入口。
+- **一键部署**：通过一个模板创建 Web Deployment、KubeBlocks MongoDB 集群、凭据、持久化存储声明、Service、Ingress 和 App 入口。
 - **托管 HTTPS 访问**：通过自动生成的公网主机名和 TLS 证书发布带认证的浏览器工作流。
 - **持久化存储**：在 MongoDB 存储声明中保存账户、会话、自选列表和命名列表，并在 Pod 替换后继续保留。
 - **Kubernetes 基础能力**：以健康检查、重启恢复、资源请求与限制以及可见工作负载状态运行应用和数据库。

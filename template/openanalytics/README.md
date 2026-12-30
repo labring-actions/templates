@@ -36,7 +36,7 @@ Live Sealos validation verified all four public endpoints returning HTTP `200`, 
 
 ### Architecture Components
 
-- **KubeBlocks PostgreSQL (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` Cluster with ServiceAccount/Role/RoleBinding and `1Gi` `openebs-backup` storage for control-plane metadata, auth sessions, sites, and API keys.
+- **KubeBlocks PostgreSQL (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` Cluster with KubeBlocks-managed pod RBAC and `1Gi` `openebs-backup` storage for control-plane metadata, auth sessions, sites, and API keys.
 - **PostgreSQL Init Job (`${{ defaults.app_name }}-pg-init`)**: Runs `public.ecr.aws/docker/library/postgres:16.4-alpine` to wait for KubeBlocks PG and idempotently create database `openanalytics`.
 - **KubeBlocks Redis (`${{ defaults.app_name }}-redis`)**: Managed `redis-7.2.7` replication Cluster (`redis` + `redis-sentinel`, verified `maxmemory-policy: noeviction`, `appendonly: yes`) isolating durable queue traffic on DB `/0` and ephemeral cache/presence on DB `/1`.
 - **ClickHouse StatefulSet & Service (`${{ defaults.app_name }}-clickhouse`)**: Runs `ghcr.io/openlabs-so/openanalytics/clickhouse:v0.8.0` with four least-privilege roles (`oa_ingest`, `oa_read`, `oa_maintenance`, `oa_migration`), HTTP `8123`, TCP `9000`, and `1Gi` `/var/lib/clickhouse`.

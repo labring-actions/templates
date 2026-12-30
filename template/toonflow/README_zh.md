@@ -24,7 +24,7 @@ Toonflow 将剧本创作、分镜设计、角色与场景资产管理、3D 白�
 
 - 位于 `linux/amd64` 或 `linux/arm64` 节点的 Sealos 命名空间，可容纳一个单副本 StatefulSet、一个 `1Gi` ReadWriteOnce PVC、一个 ConfigMap、一个 ClusterIP Service、一条 TLS Ingress 与一个 App 入口。已验证主容器请求 `200m` CPU 与 `51Mi` 内存，限制为 `2` CPU 与 `512Mi` 内存。
 - 命名空间中的 `openebs-backup` StorageClass 或兼容存储类，用于挂载至 `/app/data` 的 PVC `vn-appvn-data-<app-name>-0`。
-- 当 `enable_mysql=true` 时，需额外预留单副本 KubeBlocks `ac-mysql-8.0.30-1` 集群（请求 `50m` / `51Mi`，限制 `500m` / `512Mi`）、`1Gi` 数据库卷、`<app-name>-mysql-init` Job、`wait-for-mysql` init 容器以及 ServiceAccount、Role、RoleBinding 配额。
+- 当 `enable_mysql=true` 时，需额外预留单副本 KubeBlocks `ac-mysql-8.0.30-1` 集群（请求 `50m` / `51Mi`，限制 `500m` / `512Mi`）、`1Gi` 数据库卷、`<app-name>-mysql-init` Job 和 `wait-for-mysql` init 容器。
 - 当 `enable_s3_storage=true` 时，依赖 Sealos ObjectStorageBucket API 以及自动生成的 `object-storage-key` 与 `object-storage-key-<service-account>-<app-name>` Secret。
 - 到后续自行配置的第三方 AI 模型接口、插件市场或 Whisper 模型下载源的出站 HTTPS 网络。核心服务启动、账号管理与画布访问无需外部 API Key。
 - 启用 JavaScript 的现代浏览器，用于成员注册登录、管理后台与无限画布。免认证健康检查路径为 `GET /api/multiTenant/ready`。
@@ -49,7 +49,6 @@ Toonflow 将剧本创作、分镜设计、角色与场景资产管理、3D 白�
 - **ConfigMap（`${{ defaults.app_name }}`）**：保存单文件外部 S3 兼容存储驱动 `sealosS3.storage.ts`（键名 `vn-appvn-datavn-storagedriversvn-sealoss3vn-storagevn-ts`），挂载到 `/app/data/storageDrivers/sealosS3.storage.ts`。驱动仅依赖 `node:crypto` 与 `fetch`，实现 AWS Signature Version 4 与 path-style 寻址。
 - **存储模式标记 ConfigMap（`${{ defaults.app_name }}-storage-mode`）**：仅在 `enable_s3_storage=false` 时生成，记录 `storageMode: local`。
 - **可选 Sealos ObjectStorageBucket（`${{ defaults.app_name }}`）**：在 `enable_s3_storage=true` 时创建 `policy: private` 私有桶，用于保存多租户项目文件与同步插件。
-- **可选 MySQL RBAC（`${{ defaults.app_name }}-mysql`）**：在 `enable_mysql=true` 时为 KubeBlocks 集群创建 ServiceAccount、Role 与 RoleBinding。
 - **可选 KubeBlocks MySQL 集群（`${{ defaults.app_name }}-mysql`）**：采用 `apecloud-mysql` / `ac-mysql-8.0.30-1`，单副本，`terminationPolicy: Delete`，`openebs-backup` 上 `1Gi` ReadWriteOnce 存储，请求 `50m` / `51Mi`，限制 `500m` / `512Mi`。
 - **可选 MySQL 初始化 Job（`${{ defaults.app_name }}-mysql-init`）**：使用固定摘要的 `public.ecr.aws/docker/library/mysql:8.0.46` 以 UID/GID `999:999` 运行，等待 MySQL 就绪并幂等创建 `utf8mb4_unicode_ci` 字符集的 `toonflow` 数据库。
 - **可选等待 init 容器（`wait-for-mysql`）**：在 `enable_mysql=true` 时随 StatefulSet 运行，等待 `toonflow` 数据库通过 `SELECT 1` 检查后再启动应用主容器，沿用与 Job 相同的镜像与资源档位。

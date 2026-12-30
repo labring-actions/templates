@@ -56,7 +56,6 @@ The tracked website needs a public route to the Swetrix deployment because the b
 - **ClickHouse StatefulSet**: one ClickHouse `26.8.36.3-alpine` replica on ports `8123` and `9000`, with a 1Gi volume at `/var/lib/clickhouse`.
 - **ClickHouse ConfigMaps**: mount network, memory, logging, user-profile, and password settings for low-memory operation.
 - **KubeBlocks Redis Cluster**: Redis `7.2.7` and Redis Sentinel `7.2.7`, each with one replica and one 1Gi volume. Sentinel provides the internal Redis discovery path used by the API.
-- **KubeBlocks support resources**: a ServiceAccount, Role, and RoleBinding support the Redis Cluster resources managed by KubeBlocks.
 - **ObjectStorageBucket**: created when `enable_s3_storage=true`; it is private and stores session replay segments beneath `session-replays/`.
 - **Disabled-storage ConfigMap**: created when `enable_s3_storage=false`; the API runs core analytics with empty replay endpoint and bucket values.
 - **Application Services**: ClusterIP Services expose nginx `80`, frontend `3000`, API `5005`, ClickHouse `8123/9000`, and KubeBlocks Redis/Sentinel ports inside the namespace.

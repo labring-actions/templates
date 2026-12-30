@@ -35,7 +35,7 @@ AudioMuse-AI 利用内置音频与文本模型（MusiCNN、DCLAP、GTE、Whisper
 
 - **Flask StatefulSet（`${{ defaults.app_name }}`）**：单副本 AudioMuse-AI `3.8.4` Web 服务，设置 `SERVICE_TYPE=flask`，通过 Gunicorn 监听 `8000` 端口，配备 `wait-for-pg` 初始化容器及挂载在 `/app/plugin/installed` 的 `1Gi` `ReadWriteOnce` 插件卷。
 - **Worker StatefulSet（`${{ defaults.app_name }}-worker`）**：单副本 AudioMuse-AI `3.8.4` 队列 Worker，设置 `SERVICE_TYPE=worker`（运行 `queue-worker-default`、`queue-worker-high` 与 `queue-maintenance`），配备 `wait-for-pg` 初始化容器、Headless Service（`${{ defaults.app_name }}-worker`）及独立的 `1Gi` `ReadWriteOnce` 插件卷（`/app/plugin/installed`）。
-- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 单副本数据库，配套 RBAC（`ServiceAccount`、`Role`、`RoleBinding`）与 `openebs-backup` 上的 `1Gi` `ReadWriteOnce` 数据卷。
+- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 单副本数据库，由 KubeBlocks 自动管理最小权限 Pod RBAC，并使用 `openebs-backup` 上的 `1Gi` `ReadWriteOnce` 数据卷。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：使用 `postgres:16.4-alpine` 等待 PostgreSQL 就绪，幂等创建 `audiomusedb` 数据库并启用 `unaccent` 与 `pg_trgm` 扩展。
 - **Service（`${{ defaults.app_name }}`）**：`ClusterIP` 服务，将端口 `80` 映射至容器端口 `http`（`8000`）。
 - **Ingress（`${{ defaults.app_name }}`）**：公网 HTTPS Ingress，自动配置 TLS 证书，请求体上限 `32m`，代理超时 `300s`。

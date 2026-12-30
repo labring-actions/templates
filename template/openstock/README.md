@@ -47,11 +47,11 @@ Sign-in is public and account creation is self-service. OpenStock does not seed 
 - **OpenStock Deployment (`${{ defaults.app_name }}`)**: Runs one application replica with `revisionHistoryLimit: 1` and Launchpad minimum and maximum replicas fixed to `1`. The Pod disables ServiceAccount token mounting, uses `RuntimeDefault` seccomp, disables privilege escalation, and drops all Linux capabilities.
 - **OpenStock container (`${{ defaults.app_name }}`)**: Runs the pinned Next.js image, listens on named port `http` at `3000/tcp`, and serves the marketing pages, sign-up and sign-in routes, dashboard, watchlist, stock pages, profile, and public stock pages.
 - **KubeBlocks MongoDB Cluster (`${{ defaults.app_name }}-mongo`)**: Runs the `mongodb-8.0.4` component with one replica, `500m` CPU / `512Mi` memory limits, `50m` CPU / `51Mi` memory requests, and one 1Gi ReadWriteOnce `data` claim using the `openebs-backup` storage class. Its `Delete` termination policy removes database resources with the deployment unless a backup is made first.
-- **MongoDB credentials and RBAC**: The template creates a dedicated ServiceAccount, Role, and RoleBinding for KubeBlocks and reads the root password from Secret `${{ defaults.app_name }}-mongo-mongodb-account-root`. The URI targets Service `${{ defaults.app_name }}-mongo-mongodb` on port `27017` with database `openstock` and `authSource=admin`.
+- **MongoDB credentials and RBAC**: KubeBlocks automatically manages least-privilege database pod RBAC (`kb-<cluster>` bound to `kubeblocks-cluster-pod-role`) and cleans it up with the cluster. The application reads the root password from Secret `${{ defaults.app_name }}-mongo-mongodb-account-root`. The URI targets Service `${{ defaults.app_name }}-mongo-mongodb` on port `27017` with database `openstock` and `authSource=admin`.
 - **Application Service (`${{ defaults.app_name }}`)**: A ClusterIP Service exposes `80/tcp` as `http` and forwards to container port `3000/tcp`.
 - **Root Ingress (`${{ defaults.app_name }}`)**: Publishes `https://<app-host>.<Sealos domain>` with managed TLS, HTTP-to-HTTPS redirect, 32Mi request bodies, 64k buffers, 300-second proxy read and send timeouts, and 30-day caching for common static asset extensions.
 - **Sealos App entry (`${{ defaults.app_name }}`)**: Opens the generated HTTPS root URL from Launchpad and Sealos Desktop.
-- **Runtime inventory**: The rendered template contains one Deployment, one single-replica MongoDB Cluster with a 1Gi claim, one Service, one Ingress, one App entry, and KubeBlocks RBAC resources. It creates no init container, Job, CronJob, sidecar, Redis, object-storage bucket, or local application volume.
+- **Runtime inventory**: The rendered template contains one Deployment, one single-replica MongoDB Cluster with a 1Gi claim, one Service, one Ingress, and one App entry. It creates no init container, Job, CronJob, sidecar, Redis, object-storage bucket, or local application volume.
 
 **Configuration:**
 
@@ -80,7 +80,7 @@ Live Sealos validation on 2026-12-17 tested registration, sign-in, sign-out, nam
 
 Sealos is an AI-assisted cloud operating system built on Kubernetes. It provides the compute, database, storage, networking, and operations layer for OpenStock from one interface:
 
-- **One-click deployment**: Create the web Deployment, KubeBlocks MongoDB Cluster, credentials, RBAC, persistent claim, Service, Ingress, and App entry from one template.
+- **One-click deployment**: Create the web Deployment, KubeBlocks MongoDB Cluster, credentials, persistent claim, Service, Ingress, and App entry from one template.
 - **Managed HTTPS access**: Publish an authenticated browser workflow through a generated public hostname and TLS certificate.
 - **Persistent storage**: Keep accounts, sessions, watchlists, and named lists on the MongoDB claim across Pod replacements.
 - **Kubernetes foundation**: Run the application and database with health probes, restart recovery, resource requests and limits, and visible workload state.

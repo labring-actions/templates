@@ -22,7 +22,7 @@ The default deployment uses a private Sealos object storage bucket for media and
 
 ## Dependencies for Puter Hosting
 
-The template includes the Puter StatefulSet, configuration init container, DynamoDB Local sidecar, Nginx proxy sidecar, 1Gi application volume, ClusterIP Service, HTTPS Ingress, and Sealos App entry. The default path also creates a private `ObjectStorageBucket`; the optional MySQL path creates a KubeBlocks MySQL cluster, ServiceAccount, Role, RoleBinding, and connection Secret.
+The template includes the Puter StatefulSet, configuration init container, DynamoDB Local sidecar, Nginx proxy sidecar, 1Gi application volume, ClusterIP Service, HTTPS Ingress, and Sealos App entry. The default path also creates a private `ObjectStorageBucket`; the optional MySQL path creates a KubeBlocks MySQL cluster and connection Secret (with least-privilege database pod RBAC managed automatically by KubeBlocks).
 
 ### Deployment Dependencies
 

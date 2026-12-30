@@ -56,7 +56,6 @@ Swetrix 为产品、营销和工程团队提供无需 Cookie、无需跨站跟�
 - **ClickHouse StatefulSet**：1 个 ClickHouse `26.8.36.3-alpine` 副本，监听 `8123` 和 `9000` 端口，并使用挂载到 `/var/lib/clickhouse` 的 1Gi 卷。
 - **ClickHouse ConfigMap**：挂载网络、内存、日志、用户配置和密码设置，以降低运行时资源占用。
 - **KubeBlocks Redis Cluster**：Redis `7.2.7` 与 Redis Sentinel `7.2.7` 各 1 个副本，各使用 1Gi 卷。Sentinel 提供 API 使用的内部 Redis 发现路径。
-- **KubeBlocks 支持资源**：ServiceAccount、Role 和 RoleBinding 为 KubeBlocks 管理的 Redis Cluster 资源提供支持。
 - **ObjectStorageBucket**：设置 `enable_s3_storage=true` 时创建，桶保持私有，并在 `session-replays/` 下保存会话回放分片。
 - **禁用存储 ConfigMap**：设置 `enable_s3_storage=false` 时创建，API 使用空回放端点和桶名运行核心分析功能。
 - **应用 Service**：ClusterIP Service 在命名空间内暴露 nginx `80`、前端 `3000`、API `5005`、ClickHouse `8123/9000` 和 KubeBlocks Redis/Sentinel 端口。

@@ -22,7 +22,7 @@ Omnivore 为个人或团队提供私有阅读工作区。用户可以保存链�
 
 ## 托管 Omnivore 的依赖
 
-本模板提供摘要固定（digest-pinned）的 Omnivore 镜像、两个 Deployment、两个 ClusterIP Service、一个 TLS Ingress、一个 Sealos App 链接、带专用 ServiceAccount/Role/RoleBinding 的 KubeBlocks PostgreSQL 16.4、三个 Job（`pg-config`、`pg-init` 与 `migrate`），以及位于 `openebs-backup` 上的 1Gi PostgreSQL 数据卷。可选分支 `enable_s3_storage=true` 会增加一个私有 Sealos `ObjectStorageBucket`；默认 false 分支不创建存储桶。
+本模板提供摘要固定（digest-pinned）的 Omnivore 镜像、两个 Deployment、两个 ClusterIP Service、一个 TLS Ingress、一个 Sealos App 链接、KubeBlocks PostgreSQL 16.4（由 KubeBlocks 自动管理最小权限 Pod RBAC）、三个 Job（带独立最小权限 ServiceAccount/Role/RoleBinding 的 `pg-config`、`pg-init` 与 `migrate`），以及位于 `openebs-backup` 上的 1Gi PostgreSQL 数据卷。可选分支 `enable_s3_storage=true` 会增加一个私有 Sealos `ObjectStorageBucket`；默认 false 分支不创建存储桶。
 
 公网 HTTPS 由 Sealos Ingress 提供，访问地址为 `https://<app-host>.<Sealos 域名>`。浏览器入口、API、queue、discover 工作进程与 content-fetch 服务均运行在同一命名空间。PostgreSQL 是唯一必需的持久化依赖，同时保存应用数据与队列元数据。文章正文抽取需要集群向来源网站发起出站 HTTPS 请求。本模板未配置邮件投递与邮件通讯摄取，因此不发送验证邮件与密码重置邮件。
 
@@ -43,8 +43,8 @@ Omnivore 为个人或团队提供私有阅读工作区。用户可以保存链�
 
 - **Web Deployment（`${{ defaults.app_name }}`）**：单副本，`revisionHistoryLimit: 1`，Launchpad 最小/最大副本数均为 `1`，单个容器监听 `8080/tcp`。它提供浏览器界面，并通过其 Service 处理 `/api/client/auth` 与 `/api/save` 路由。启动、就绪与存活探针均请求 `GET /api/healthz`。
 - **API Deployment（`${{ defaults.app_name }}-api`）**：单副本，包含四个容器和一个 `wait-for-migration` init 容器。主 API 容器监听 `8080/tcp`；`queue` 监听 `3002/tcp`；`content-fetch` 监听 `3003/tcp`；`discover` 无 HTTP 端口。API、queue 与 content-fetch 通过 `GET /_ah/health` 提供启动、就绪与存活探针。
-- **KubeBlocks PostgreSQL 16.4 集群（`${{ defaults.app_name }}-pg`）**：一个 `postgresql` 组件，使用位于 `openebs-backup` 上的 1Gi ReadWriteOnce 数据卷，关闭 exporter，开启 running 日志，`switchPolicy.type: Noop`，并配置专用 ServiceAccount/Role/RoleBinding。连接信息存放在自动生成的 `${{ defaults.app_name }}-pg-conn-credential` Secret 中。
-- **`pg-config` Job（`${{ defaults.app_name }}-pg-config`）**：使用摘要固定的 migrate 镜像和 KubeBlocks ServiceAccount 修改 KubeBlocks PostgreSQL `Configuration` 资源，并确认 `postgresql.conf` 渲染为 `max_connections = 200`。每个阶段最多轮询 180 次，每次间隔 2 秒。
+- **KubeBlocks PostgreSQL 16.4 集群（`${{ defaults.app_name }}-pg`）**：一个 `postgresql` 组件，使用位于 `openebs-backup` 上的 1Gi ReadWriteOnce 数据卷，关闭 exporter，开启 running 日志，设置 `switchPolicy.type: Noop`。KubeBlocks 自动管理最小权限数据库 Pod RBAC（绑定 `kubeblocks-cluster-pod-role` 的 `kb-<cluster>`），并在删除集群时自动清理。连接信息存放在自动生成的 `${{ defaults.app_name }}-pg-conn-credential` Secret 中。
+- **`pg-config` Job（`${{ defaults.app_name }}-pg-config`）**：使用摘要固定的 migrate 镜像和其专属的最小权限 ServiceAccount、Role 与 RoleBinding 修改 KubeBlocks PostgreSQL `Configuration` 资源，并确认 `postgresql.conf` 渲染为 `max_connections = 200`。每个阶段最多轮询 180 次，每次间隔 2 秒。
 - **`pg-init` Job（`${{ defaults.app_name }}-pg-init`）**：等待 PostgreSQL 就绪且 `max_connections=200`，在缺失时创建 `omnivore` 数据库，并确认 `pgcrypto`、`uuid-ossp`、`vector` 与 `ltree` 扩展可用。
 - **`migrate` Job（`${{ defaults.app_name }}-migrate`）**：等待数据库连通且 `max_connections=200`，以 `NO_DEMO_USER=true` 执行 `packages/db/setup.sh`，应用表结构与迁移，并向 `app_user` 授予 `omnivore_user`。两个数据库相关 Job 与 API init 容器最多允许 900 次、每次 2 秒的等待。
 - **应用 Service**：`${{ defaults.app_name }}` 暴露 `80/tcp` 并转发到 web 容器的 `http` 端口（`8080/tcp`）。`${{ defaults.app_name }}-api` 暴露 `8080/tcp` 并转发到 API 容器的 `http` 端口。
@@ -69,7 +69,7 @@ Omnivore 为个人或团队提供私有阅读工作区。用户可以保存链�
 - **对象存储接线**：true 分支向 API、queue 与 content-fetch 注入 `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY`、`GCS_UPLOAD_BUCKET`、`BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT` 与 `AWS_REGION=us-east-1`，并设置 `GCS_USE_LOCAL_HOST=true`、`LOCAL_MINIO_URL=https://$(BACKEND_STORAGE_MINIO_EXTERNAL_ENDPOINT)` 与相同的 `AWS_S3_ENDPOINT_URL`。false 分支不创建存储桶，并设置 `GCS_USE_LOCAL_HOST=false` 与 `GCS_UPLOAD_BUCKET=''`。
 - **注册与首次启动行为**：`AUTO_VERIFY=true` 与 `ENABLE_EMAIL_SIGNUP=true` 启用邮箱注册与自动确认。`NO_DEMO_USER=true` 阻止创建上游演示账号。模板未配置 SMTP、SendGrid 或外部身份提供商，因此不发送账号验证邮件与密码重置邮件；导出文件保存在 **Recent exports**，刷新页面后从 `Settings > Account` 下载。
 - **健康探针**：web 使用 `GET /api/healthz`；API、queue 与 content-fetch 使用 `GET /_ah/health`。启动探针每 5 秒执行一次，允许连续失败 60 次；就绪探针每 10 秒执行一次，允许连续失败 6 次；存活探针每 30 秒执行一次，允许连续失败 3 次。`discover` 为后台进程，无 HTTP 探针。
-- **安全上下文**：Pod 使用 `seccompProfile: RuntimeDefault`，除需要 KubeBlocks ServiceAccount 修改配置的 `pg-config` 外均关闭 ServiceAccount 令牌挂载。应用容器禁用权限提升并丢弃全部 Linux capabilities。`wait-for-migration` 与 `pg-init` 以 UID/GID `70` 的非 root 安全上下文运行 PostgreSQL 客户端。
+- **安全上下文**：Pod 使用 `seccompProfile: RuntimeDefault`，除使用专属最小权限 ServiceAccount 修改配置的 `pg-config` 外均关闭 ServiceAccount 令牌挂载。应用容器禁用权限提升并丢弃全部 Linux capabilities。`wait-for-migration` 与 `pg-init` 以 UID/GID `70` 的非 root 安全上下文运行 PostgreSQL 客户端。
 - **上传与导出行为**：界面要求 PDF 最大 8 MB，Ingress 接受最大 `32m` 的请求体。启用对象存储后，上传的 PDF 通过内置 PDF.js 阅读器渲染，导出 ZIP 通过签名 URL 下载；匿名访问原始存储桶 URL 返回 HTTP `403`。关闭对象存储后，PDF 上传显示 `Error Uploading`，刷新页面后导出显示 `FAILED 0 of <n> items.`。
 - **Job 生命周期**：`pg-config`、`pg-init` 与 `migrate` 使用 `backoffLimit: 10` 与 `ttlSecondsAfterFinished: 600`。`pg-init`、`migrate` 与 `wait-for-migration` 内置的 30 分钟等待循环用于适应共享节点上首次镜像拉取较慢的情况。
 

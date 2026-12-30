@@ -50,7 +50,7 @@ LogTide works with the bundled services; no external database, Redis, or object 
 - **Backend init container**: `wait-for-postgres` polls the `logtide` database through the KubeBlocks connection Secret for up to six minutes before the API starts.
 - **Worker Deployment**: one official LogTide backend container started with the `worker` argument; runs graphile-worker jobs for alerts, Sigma detection, incident grouping, retention cleanup, notifications, webhooks, log pipelines, and digest generation.
 - **Worker init container**: the same `wait-for-postgres` gate protects the worker from starting before the database is reachable.
-- **KubeBlocks PostgreSQL Cluster**: PostgreSQL 16.16 with TimescaleDB 2.20.0, one replica, a 1Gi volume at the data directory, the `timescale` license enabled, and a ServiceAccount, Role, and RoleBinding for KubeBlocks management.
+- **KubeBlocks PostgreSQL Cluster**: PostgreSQL 16.16 with TimescaleDB 2.20.0, one replica, a 1Gi volume at the data directory, the `timescale` license enabled, and KubeBlocks-managed pod RBAC.
 - **`pg-init` Job**: waits for PostgreSQL, creates the `logtide` database when missing, and installs the `timescaledb`, `uuid-ossp`, and `pgcrypto` extensions.
 - **Writable data volumes**: backend and worker each mount a dedicated 1Gi PersistentVolumeClaim at `/app/packages/backend/data` for GeoLite2, IPsum, NetAPI caches, and source maps.
 - **Application Services**: ClusterIP Services expose nginx `80`, frontend `3000`, backend `8080`, and the KubeBlocks PostgreSQL `5432` and pgbouncer `6432` ports inside the namespace.

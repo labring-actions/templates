@@ -24,7 +24,7 @@ The digest-pinned image is `ghcr.io/yangchuansheng/peakcut:e1813d8-1gi@sha256:bd
 
 - A Sealos namespace on `linux/amd64` nodes with capacity for one single-replica StatefulSet, two `1Gi` ReadWriteOnce PVCs, one ClusterIP Service, one TLS Ingress, and one App entry. The validated main container requests `300m` CPU and `204Mi` memory and limits to `3` CPU and `2048Mi` memory.
 - The namespace's `openebs-backup` StorageClass or a compatible replacement. The StatefulSet creates `vn-data-<app-name>-0` at `/data` and `vn-models-<app-name>-0` at `/models`, each requesting `1Gi`.
-- When `enable_postgresql=true`, capacity for a KubeBlocks PostgreSQL 16.4 cluster (`50m` CPU / `51Mi` memory requests, `500m` CPU / `512Mi` memory limits), its `1Gi` database volume, the `<app-name>-pg-init` Job, the `wait-for-postgresql` init container, and namespace-scoped ServiceAccount, Role, and RoleBinding resources.
+- When `enable_postgresql=true`, capacity for a KubeBlocks PostgreSQL 16.4 cluster (`50m` CPU / `51Mi` memory requests, `500m` CPU / `512Mi` memory limits), its `1Gi` database volume, the `<app-name>-pg-init` Job, and the `wait-for-postgresql` init container.
 - Outbound HTTPS egress to `github.com` for the English speech-model download, Hugging Face when adding Arabic, the configured AI provider endpoint, and supported video sites when clipping links. Optional posting, Google sign-in, or SMTP features require egress to the corresponding providers.
 - A modern JavaScript-capable browser for signup, the `/app` workspace, and the `/admin` dashboard. The unauthenticated health endpoint `GET /healthz` returns `{"ok":true}`.
 - An AI provider key and model ID for real clip generation and live recording. The template deploys and serves the interface without a key, and the AI page can save credentials after deployment. A `custom` provider also requires an OpenAI-compatible base URL.
@@ -56,11 +56,10 @@ The digest-pinned image is `ghcr.io/yangchuansheng/peakcut:e1813d8-1gi@sha256:bd
 - **ClusterIP Service (`${{ defaults.app_name }}`)**: Exposes TCP port `80` named `http` and forwards traffic to container port `http` (`8765`).
 - **TLS Ingress (`${{ defaults.app_name }}`)**: Publishes `https://<app-host>.<Sealos domain>` with `${{ SEALOS_CERT_SECRET_NAME }}`, HTTP-to-HTTPS redirect, a `32m` request-body limit, `64k` client-body and proxy buffers, `64k` header buffers with four `128k` large headers, 300-second proxy read/send timeouts, and 30-day caching for `.js`, `.css`, `.gif`, `.jpg`, `.jpeg`, and `.png` assets.
 - **Sealos App entry (`${{ defaults.app_name }}`)**: Creates a `link` App named `PeakCut` with `displayType: normal`, the generated HTTPS URL, and the template icon.
-- **Optional PostgreSQL RBAC (`<app-name>-pg`)**: The PostgreSQL branch creates a ServiceAccount, namespace-scoped Role, and RoleBinding named `${{ defaults.app_name }}-pg` for the KubeBlocks Cluster.
 - **Optional KubeBlocks Cluster (`<app-name>-pg`)**: Uses `postgresql-16.4.0`, one PostgreSQL replica, preferred pod anti-affinity, `terminationPolicy: Delete`, `disableExporter: true`, a `1Gi` ReadWriteOnce `data` volume on `openebs-backup`, `50m` CPU / `51Mi` memory requests, and `500m` CPU / `512Mi` memory limits.
 - **Optional database initialization Job (`<app-name>-pg-init`)**: Runs `public.ecr.aws/docker/library/postgres:16.4-alpine` as UID/GID `70`, waits for `pg_isready`, creates the `peakcut` database when absent, uses `backoffLimit: 8`, `activeDeadlineSeconds: 900`, and `ttlSecondsAfterFinished: 300`, and requests `50m` CPU / `12Mi` memory with `500m` / `128Mi` limits.
 - **Optional wait init container (`wait-for-postgresql`)**: Runs in the StatefulSet when PostgreSQL is enabled, waits until `SELECT 1` succeeds against the `peakcut` database, uses the same `postgres:16.4-alpine` image and UID/GID `70`, and shares the Job's `50m` / `12Mi` to `500m` / `128Mi` resource profile.
-- **Runtime inventory**: The default branch creates one StatefulSet, one main container, two PVCs, one ClusterIP Service, one TLS Ingress, and one App entry. PostgreSQL adds one ServiceAccount, Role, RoleBinding, Cluster, Job, and wait init container. The template creates no Redis, ObjectStorageBucket, ConfigMap, HorizontalPodAutoscaler, or static Secret; KubeBlocks creates its own connection Secret when PostgreSQL is enabled.
+- **Runtime inventory**: The default branch creates one StatefulSet, one main container, two PVCs, one ClusterIP Service, one TLS Ingress, and one App entry. PostgreSQL adds one Cluster, Job, and wait init container (KubeBlocks automatically manages least-privilege pod RBAC and cleans it up with the cluster). The template creates no Redis, ObjectStorageBucket, ConfigMap, HorizontalPodAutoscaler, or static Secret; KubeBlocks creates its own connection Secret when PostgreSQL is enabled.
 
 **Configuration:**
 
@@ -141,16 +140,15 @@ kubectl -n <namespace> exec statefulset/<app-name> -c <app-name> -- \
 
 The installed English model uses about `631MiB` in `/models`, and `/data` returns to a few megabytes after the temporary archive is removed. Keep at least roughly `500MiB` free on `/data` before starting the first download.
 9. Open the AI page from the sidebar. Select the provider, enter the model ID and API key, and save the configuration. With `ai_provider=custom`, also enter `ai_base_url`. The page reports **Not set up** and blocks clip creation until a working provider and key are configured. The validation deployment verified the AI configuration page without submitting a live provider key.
-10. When finished, delete the Sealos Instance and any retained PVCs you no longer need. On the PostgreSQL branch, also remove the KubeBlocks Cluster, initialization Job, and RBAC resources:
+10. When finished, delete the Sealos Instance and any retained PVCs you no longer need. On the PostgreSQL branch, also remove the KubeBlocks Cluster and initialization Job:
 
 ```bash
 kubectl -n <namespace> delete pvc vn-data-<app-name>-0 vn-models-<app-name>-0
 kubectl -n <namespace> delete cluster <app-name>-pg
 kubectl -n <namespace> delete job <app-name>-pg-init
-kubectl -n <namespace> delete serviceaccount,role,rolebinding <app-name>-pg
 ```
 
-Deleting a PVC permanently removes its data. The KubeBlocks Cluster uses `terminationPolicy: Delete`, so deleting it also removes its PostgreSQL storage.
+Deleting a PVC permanently removes its data. The KubeBlocks Cluster uses `terminationPolicy: Delete`, so deleting it also removes its PostgreSQL storage and KubeBlocks-managed RBAC.
 
 ## Accessing PeakCut and First Login
 

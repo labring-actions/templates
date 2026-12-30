@@ -22,7 +22,7 @@ Temporal 将 Workflow 的每一步记录为持久化状态，应用程序可以�
 
 ## Temporal 托管依赖
 
-模板包含 Temporal Deployment、Web UI 与 Nginx 容器、KubeBlocks PostgreSQL、三个引导 Job、一个依赖初始化容器、两个 Service、HTTPS Ingress、App 入口、工作空间 RBAC 和 Nginx ConfigMap。访问 Web UI 只需要现代浏览器，Temporal SDK 连接内部 gRPC Service。
+模板包含 Temporal Deployment、Web UI 与 Nginx 容器、KubeBlocks PostgreSQL、三个引导 Job、一个依赖初始化容器、两个 Service、HTTPS Ingress、App 入口和 Nginx ConfigMap。访问 Web UI 只需要现代浏览器，Temporal SDK 连接内部 gRPC Service。
 
 集群需要访问 Docker Hub 以拉取 Temporal 镜像，并访问 Sealos 镜像服务以拉取 PostgreSQL 镜像。模板内置数据库，无需外部数据库。Worker 需要访问同一工作空间命名空间中的内部 gRPC Service。
 

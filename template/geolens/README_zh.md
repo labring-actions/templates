@@ -32,7 +32,7 @@ GeoLens 是开源的自托管地理空间数据目录平台，支持地图、故
 
 **架构组件：**
 
-- **PostgreSQL（`-pg`）**：KubeBlocks `postgresql-16.4.0` 单副本集群，挂载 `1Gi` `openebs-backup` 持久卷，并配套 RBAC（`ServiceAccount`、`Role`、`RoleBinding`）。
+- **PostgreSQL（`-pg`）**：KubeBlocks `postgresql-16.4.0` 单副本集群，挂载 `1Gi` `openebs-backup` 持久卷，并由 KubeBlocks 自动管理最小权限 Pod RBAC。
 - **数据库初始化任务（`-pg-init`）**：创建 `geolens` 数据库，在安装 `postgis 3.4.2` 前设置 `pgaudit.log = 'none'`，继续安装 `pg_trgm 1.6`、`vector 0.8.0`、`unaccent 1.1`，并创建 `catalog` 与 `data` Schema。
 - **迁移任务（`-migrate`）**：等待 `postgis` 与 `unaccent` 就绪后执行 `uv run --no-dev alembic upgrade heads`，推进至 `0113_users_case_insensitive_names`（61 张 `catalog.*` 表）。
 - **API、Worker 与 TiTiler（`-api`）**：单副本 StatefulSet，同 Pod 运行 FastAPI API（`8000`）、Procrastinate worker（`8001`）与 TiTiler（`8002`），共享 `1Gi` `ReadWriteOnce` `/app/staging` 持久卷（`fsGroup: 1001`、`fsGroupChangePolicy: OnRootMismatch`），启动前等待 `catalog.alembic_version='0113_users_case_insensitive_names'`。
