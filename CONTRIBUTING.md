@@ -141,12 +141,19 @@ Rules:
 - Only add a rule that the application really enforces. A rule that is stricter than the application blocks valid deployments.
 - A static `default` must pass its own rules.
 
-A pull request check runs `scripts/check-input-validation.mjs`. Run it locally:
+A pull request check runs `scripts/check-input-validation.mjs` and `scripts/check-template-rbac.mjs`. Run them locally:
 
 ```bash
 npm install --no-save --no-package-lock js-yaml@4.3.2
 node scripts/check-input-validation.mjs template/my-awesome-app/index.yaml
+node scripts/check-template-rbac.mjs template/my-awesome-app/index.yaml
 ```
+
+#### Database and RBAC Security
+
+- Do not create manual `ServiceAccount`, `Role`, or `RoleBinding` manifests for KubeBlocks database clusters (including any RBAC object with the `sealos-db-provider-cr` label or a `metadata.name` matching a KubeBlocks `Cluster`).
+- Do not set `serviceAccountName` under `spec.componentSpecs` of any `apps.kubeblocks.io/*` `Cluster`. KubeBlocks automatically provisions and cleans up a least-privilege `kb-{cluster}` `ServiceAccount` and `RoleBinding` bound to `kubeblocks-cluster-pod-role` (components without lifecycleActions run with the `default` `ServiceAccount`).
+- Do not create wildcard `Role` or `ClusterRole` rules granting `*` on `apiGroups`, `resources`, and `verbs` (`*/*/*`). Any application workload or init `Job` that calls the Kubernetes API must use a dedicated, least-privilege `ServiceAccount`, `Role`, and `RoleBinding`.
 
 #### Example Template Structure
 

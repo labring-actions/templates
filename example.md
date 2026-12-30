@@ -605,6 +605,8 @@ Almost all applications needs underlying requirements, such as `database`, `cach
 
 We using [`kubeblocks`](https://kubeblocks.io/) to provide database resources support. You can directly use the following code to deploy a database:
 
+> **Note:** Do not set `serviceAccountName` in KubeBlocks `Cluster` `componentSpecs`, and do not create manual `ServiceAccount`, `Role`, or `RoleBinding` manifests for databases. KubeBlocks automatically creates and cleans up a least-privilege `kb-{cluster}` `ServiceAccount` and `RoleBinding` bound to `kubeblocks-cluster-pod-role` for engines that define lifecycleActions, roleProbe, or backup templates (such as PostgreSQL, MySQL, MongoDB, and Redis). Components without lifecycleActions (such as Kafka, Milvus auxiliary components, and Redis Sentinel) run with the `default` `ServiceAccount`.
+
 <details>
 
 <summary>MongoDB</summary>
@@ -638,7 +640,6 @@ spec:
         requests:
           cpu: 100m
           memory: 102Mi
-      serviceAccountName: ${{ defaults.app_name }}-mongo
       serviceVersion: 8.0.4
       volumeClaimTemplates:
         - name: data
@@ -650,51 +651,6 @@ spec:
                 storage: 3Gi
             storageClassName: openebs-backup  
   terminationPolicy: Delete
-
-
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-mongo
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-mongo
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-mongo
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-mongo
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-mongo
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-mongo
-rules:
-  - apiGroups:
-      - '*'
-    resources:
-      - '*'
-    verbs:
-      - '*'
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-mongo
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-mongo
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-mongo
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: ${{ defaults.app_name }}-mongo
-subjects:
-  - kind: ServiceAccount
-    name: ${{ defaults.app_name }}-mongo
 ```
 
 </details>
@@ -737,7 +693,6 @@ spec:
         requests:
           cpu: 100m
           memory: 102Mi
-      serviceAccountName: ${{ defaults.app_name }}-pg
       switchPolicy:
         type: Noop
       volumeClaimTemplates:
@@ -750,49 +705,6 @@ spec:
                 storage: 5Gi
             storageClassName: openebs-backup
   terminationPolicy: Delete
-
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-pg
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-pg
-rules:
-  - apiGroups:
-      - '*'
-    resources:
-      - '*'
-    verbs:
-      - '*'
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-pg
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-pg
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-pg
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: ${{ defaults.app_name }}-pg
-subjects:
-  - kind: ServiceAccount
-    name: ${{ defaults.app_name }}-pg
 ```
 
 </details>
@@ -834,7 +746,6 @@ spec:
         requests:
           cpu: 100m
           memory: 102Mi
-      serviceAccountName: ${{ defaults.app_name }}-mysql
       switchPolicy:
         type: Noop
       volumeClaimTemplates:
@@ -848,50 +759,6 @@ spec:
             storageClassName: openebs-backup
   terminationPolicy: Delete
   tolerations: []
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-mysql
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-mysql
-rules:
-  - apiGroups:
-      - '*'
-    resources:
-      - '*'
-    verbs:
-      - '*'
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-mysql
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-mysql
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-mysql
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: ${{ defaults.app_name }}-mysql
-subjects:
-  - kind: ServiceAccount
-    name: ${{ defaults.app_name }}-mysql
-
 ```
 
 </details>
@@ -936,7 +803,6 @@ spec:
         requests:
           cpu: 100m
           memory: 102Mi
-      serviceAccountName: ${{ defaults.app_name }}-redis
       serviceVersion: 7.2.7
       switchPolicy:
         type: Noop
@@ -959,7 +825,6 @@ spec:
         requests:
           cpu: 10m
           memory: 10Mi
-      serviceAccountName: ${{ defaults.app_name }}-redis
       serviceVersion: 7.2.7
       volumeClaimTemplates:
         - name: data
@@ -971,49 +836,6 @@ spec:
                 storage: 2Gi
   terminationPolicy: Delete
   topology: replication
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-redis
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-redis
-rules:
-  - apiGroups:
-      - '*'
-    resources:
-      - '*'
-    verbs:
-      - '*'
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-redis
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-redis
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-redis
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: ${{ defaults.app_name }}-redis
-subjects:
-  - kind: ServiceAccount
-    name: ${{ defaults.app_name }}-redis
 ```
 
 </details>
@@ -1135,7 +957,6 @@ spec:
     - componentDefRef: milvus
       name: milvus
       disableExporter: true
-      serviceAccountName: ${{ defaults.app_name }}-milvus
       replicas: 1
       resources:
         limits:
@@ -1155,7 +976,6 @@ spec:
     - componentDefRef: etcd
       name: etcd
       disableExporter: true
-      serviceAccountName: ${{ defaults.app_name }}-milvus
       replicas: 1
       resources:
         limits:
@@ -1175,7 +995,6 @@ spec:
     - componentDefRef: minio
       name: minio
       disableExporter: true
-      serviceAccountName: ${{ defaults.app_name }}-milvus
       replicas: 1
       resources:
         limits:
@@ -1233,7 +1052,6 @@ spec:
         requests:
           cpu: 50m
           memory: 51Mi
-      serviceAccountName: ${{ defaults.app_name }}-clickhouse
       volumeClaimTemplates:
         - name: data
           spec:
@@ -1253,7 +1071,6 @@ spec:
         requests:
           cpu: 100m
           memory: 102Mi
-      serviceAccountName: ${{ defaults.app_name }}-clickhouse
       volumeClaimTemplates:
         - name: data
           spec:
@@ -1273,7 +1090,6 @@ spec:
         requests:
           cpu: 50m
           memory: 51Mi
-      serviceAccountName: ${{ defaults.app_name }}-clickhouse
       volumeClaimTemplates:
         - name: data
           spec:
@@ -1321,7 +1137,6 @@ spec:
           cpu: "1"
           memory: 1Gi
       rsmTransformPolicy: ToSts
-      serviceAccountName: ${{ defaults.app_name }}-weaviate
       volumeClaimTemplates:
         - name: data
           spec:
@@ -1337,48 +1152,6 @@ spec:
   storage:
     size: "0"
   terminationPolicy: Delete
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-weaviate
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-weaviate
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-weaviate
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-weaviate
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-weaviate
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-weaviate
-rules:
-  - apiGroups:
-      - '*'
-    resources:
-      - '*'
-    verbs:
-      - '*'
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  labels:
-    sealos-db-provider-cr: ${{ defaults.app_name }}-weaviate
-    app.kubernetes.io/instance: ${{ defaults.app_name }}-weaviate
-    app.kubernetes.io/managed-by: kbcli
-  name: ${{ defaults.app_name }}-weaviate
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: ${{ defaults.app_name }}-weaviate
-subjects:
-  - kind: ServiceAccount
-    name: ${{ defaults.app_name }}-weaviate
 ```
 
 </details>

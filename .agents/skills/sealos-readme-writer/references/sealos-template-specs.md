@@ -28,7 +28,9 @@ templates/
 
 1. **Template CR** - 首先创建 Template 元数据定义
 2. **对象存储** - ObjectStorageBucket
-3. **数据库资源** - ServiceAccount → Role → RoleBinding → Cluster → Job (初始化)
+3. **数据库资源** - Cluster → Job (初始化)
+
+> **安全禁令：** 严禁为 KubeBlocks 数据库手动创建 `ServiceAccount`、`Role` 或 `RoleBinding`，严禁在 KubeBlocks `Cluster` 的 `spec.componentSpecs` 中设置 `serviceAccountName`，且严禁声明 `*/*/*` 通配 `Role`。KubeBlocks 控制器会自动管理最小权限的 `kb-{cluster}` SA 与 RoleBinding（绑定至 `kubeblocks-cluster-pod-role`）；若初始化 `Job` 需要调用 Kubernetes API，必须为其单独创建最小权限的 RBAC 资源且不带 `sealos-db-provider-cr` 标签。
 4. **应用资源** - Secret → ConfigMap → Deployment/StatefulSet → Service → Ingress → App
 
 ## 视频教程
