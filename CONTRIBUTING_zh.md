@@ -141,12 +141,19 @@ inputs:
 - 只写应用真正强制的规则。规则比应用实际要求更严，会把正常的部署拦住。
 - 静态的 `default` 必须能通过自己的规则。
 
-PR 会自动运行 `scripts/check-input-validation.mjs`。本地运行：
+PR 会自动运行 `scripts/check-input-validation.mjs` 和 `scripts/check-template-rbac.mjs`。本地运行：
 
 ```bash
 npm install --no-save --no-package-lock js-yaml@4.3.2
 node scripts/check-input-validation.mjs template/my-awesome-app/index.yaml
+node scripts/check-template-rbac.mjs template/my-awesome-app/index.yaml
 ```
+
+#### 数据库与 RBAC 安全规范
+
+- 禁止为 KubeBlocks 数据库集群手动创建 `ServiceAccount`、`Role` 或 `RoleBinding`（包括任何带有 `sealos-db-provider-cr` 标签或 `metadata.name` 与 KubeBlocks `Cluster` 同名的 RBAC 资源）。
+- 禁止在任何 `apps.kubeblocks.io/*` `Cluster` 的 `spec.componentSpecs` 中配置 `serviceAccountName`。KubeBlocks 会自动创建并回收最小权限的 `kb-{cluster}` `ServiceAccount` 及绑定到 `kubeblocks-cluster-pod-role` 的 `RoleBinding`（无 lifecycleActions 的组件默认以 `default` `ServiceAccount` 运行）。
+- 禁止在 `Role` 或 `ClusterRole` 中声明全通配规则（`apiGroups: ['*']`、`resources: ['*']`、`verbs: ['*']`）。需要访问 Kubernetes API 的应用负载或初始化 `Job` 必须使用独立的最小权限 `ServiceAccount`、`Role` 和 `RoleBinding`。
 
 #### 模板结构示例
 
