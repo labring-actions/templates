@@ -6,7 +6,7 @@ WyrmRSS is a self-hosted RSS reader and aggregator for web, mobile, and desktop,
 
 ## About Hosting WyrmRSS
 
-The template creates a server Deployment, a web UI Deployment, a `pg-init` Job, a KubeBlocks PostgreSQL `16.4.0` Cluster with a `1Gi` database claim, database RBAC, two ClusterIP Services, a TLS Ingress, and a Sealos App entry. The web UI runs nginx on port `3000`, serves the React single-page application, and proxies `/api` requests—including the optional `/api/fever` endpoint—to the server Service on port `3001`. The Rust server runs migrations at startup, polls feeds with an in-process worker, serves the REST and Fever APIs, and stores accounts, sessions, feeds, posts, folders, preferences, webhooks, and host credentials in PostgreSQL.
+The template creates a server Deployment, a web UI Deployment, a `pg-init` Job, a KubeBlocks PostgreSQL `16.4.0` Cluster with a `1Gi` database claim, two ClusterIP Services, a TLS Ingress, and a Sealos App entry. The web UI runs nginx on port `3000`, serves the React single-page application, and proxies `/api` requests—including the optional `/api/fever` endpoint—to the server Service on port `3001`. The Rust server runs migrations at startup, polls feeds with an in-process worker, serves the REST and Fever APIs, and stores accounts, sessions, feeds, posts, folders, preferences, webhooks, and host credentials in PostgreSQL.
 
 Authentication uses username and password with HTTP-only sessions. A fresh deployment has no default account or fixed password: the UI shows **Set up the owner account**, and the first owner requires a one-time setup token printed in the server log. The server validates that token once, creates the administrator, and disables further setup. User registration is closed by default; the administrator can open sign-up, manage users, and promote other administrators in Settings. The template sets `WYRM_PUBLIC_URL` to the generated HTTPS origin and uses the `Asia/Shanghai` timezone.
 
@@ -52,14 +52,13 @@ WyrmRSS supports feed discovery from a site or feed URL, three display modes (Ri
 - **Database waiter (`wait-for-postgresql`)**: Runs `postgres:16.4-alpine` as UID/GID `70` and waits until the `wyrm` database and `pg_trgm` extension are available before starting the server.
 - **Web UI Deployment (`${{ defaults.app_name }}-ui`)**: Runs one replica of `ghcr.io/wyrmrss/wyrm-ui:0.43.1`, with `revisionHistoryLimit: 1`, fixed single-replica Launchpad annotations, and one container.
 - **Web UI container (`${{ defaults.app_name }}-ui`)**: Runs as non-root UID/GID/fsGroup `101`, listens on `3000/tcp`, serves the React SPA and static assets, and proxies API traffic to the internal server Service.
-- **PostgreSQL RBAC (`${{ defaults.app_name }}-pg`)**: Creates a ServiceAccount, namespace-scoped Role, and RoleBinding for the KubeBlocks PostgreSQL components.
 - **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Runs PostgreSQL `16.4.0` with one replica, `terminationPolicy: Delete`, a `1Gi` ReadWriteOnce claim on `openebs-backup`, and a generated connection Secret named `${{ defaults.app_name }}-pg-conn-credential`.
 - **Database initialization Job (`${{ defaults.app_name }}-pg-init`)**: Runs one `postgres:16.4-alpine` Pod, waits for PostgreSQL readiness, creates the `wyrm` database idempotently, and enables the `pg_trgm` extension. The Job uses `backoffLimit: 6` and `ttlSecondsAfterFinished: 600`.
 - **Server Service (`${{ defaults.app_name }}-server`)**: A ClusterIP Service publishes port `3001/tcp` and forwards to the server container's named `http` port for internal UI proxy traffic.
 - **Web UI Service (`${{ defaults.app_name }}-ui`)**: A ClusterIP Service publishes port `80/tcp` and forwards to the UI container's named `http` port.
 - **Root Ingress (`${{ defaults.app_name }}-ui`)**: Publishes `https://<app-host>.<Sealos domain>` to the UI Service with managed TLS, HTTPS redirect, a `32m` body limit, 64k request and proxy buffers, 300-second read and send timeouts, and 30-day caching for common scripts, styles, and images.
 - **Sealos App entry (`${{ defaults.app_name }}`)**: Opens the generated HTTPS address from Launchpad and Sealos Desktop.
-- **Runtime inventory**: A rendered deployment contains two Deployments, two Pods, one `pg-init` Job and its Pod, one KubeBlocks Cluster and its PostgreSQL Pod, one PVC, two application Services plus provider-created database Services, one Ingress, one App entry, database RBAC, and provider-created Secrets and ConfigMaps. The template creates no Redis, message broker, or object-storage bucket.
+- **Runtime inventory**: A rendered deployment contains two Deployments, two Pods, one `pg-init` Job and its Pod, one KubeBlocks Cluster and its PostgreSQL Pod, one PVC, two application Services plus provider-created database Services, one Ingress, one App entry, and provider-created Secrets and ConfigMaps. The template creates no Redis, message broker, or object-storage bucket.
 
 **Configuration:**
 
@@ -103,7 +102,7 @@ Sealos is an AI-assisted cloud operating system built on Kubernetes. It supplies
 ## Deployment Guide
 
 1. Open the [WyrmRSS template](https://sealos.io/products/app-store/wyrmrss) and click **Deploy Now**.
-2. Keep the generated application name and public host, then submit the deployment. The template needs no credential inputs and creates the server, UI, PostgreSQL, database RBAC, initialization Job, TLS Ingress, and App entry.
+2. Keep the generated application name and public host, then submit the deployment. The template needs no credential inputs and creates the server, UI, PostgreSQL, initialization Job, TLS Ingress, and App entry.
 3. A typical deployment completes in 2-3 minutes. Follow the Deployments, Job, KubeBlocks Cluster, Pods, Services, Ingress, and PVC in Canvas.
 4. Wait for the PostgreSQL Cluster to report `Running`, `pg-init` to report `Complete`, both application Pods to report `1/1 Running` with zero restarts, and the `1Gi` claim to report `Bound`.
 5. Open the server Pod log in Canvas, or run the command below in the workspace namespace, and copy the setup token:

@@ -30,7 +30,7 @@ Ratelog 通过 Flyway 迁移（`V1` 至 `V24`，共 17 张表）将用户、评�
 **架构组件：**
 
 - **Deployment（`${{ defaults.app_name }}`）**：单副本 Ratelog `v2.7.0` Spring Boot 容器，监听端口 `8080`，探测 `GET /api/health`，前置 `wait-for-pg` 初始化容器。
-- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 单副本数据库，配套 RBAC（`ServiceAccount`、`Role`、`RoleBinding`）与 `openebs-backup` 上的 `1Gi` `ReadWriteOnce` 数据卷。
+- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 单副本数据库，由 KubeBlocks 自动管理最小权限 Pod RBAC，并使用 `openebs-backup` 上的 `1Gi` `ReadWriteOnce` 数据卷。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：使用 `postgres:16.4-alpine` 等待 PostgreSQL 并幂等创建 `ratelog` 数据库。
 - **Service（`${{ defaults.app_name }}`）**：`ClusterIP` 服务，将端口 `80` 转发至容器端口 `http`（`8080`）。
 - **Ingress（`${{ defaults.app_name }}`）**：公网 HTTPS Ingress，自动托管 TLS 证书，请求体上限 `32m`，超时 `300s`。

@@ -6,7 +6,7 @@ Octop 是一个开源、自托管的多用户、多智能体 AI 助手，将对�
 
 ## 关于 Octop 托管
 
-本 Sealos 模板将固定版本的 Octop `1.0.3b12` 镜像作为加固的单副本 StatefulSet 运行，并挂载一个 `1Gi` ReadWriteOnce 卷到 `/data`，同时提供一个 ClusterIP Service、一个公网 HTTPS Ingress 和一个 Sealos App 入口。默认分支使用位于 `/data/.octop/octop.db` 的 SQLite。开启 `enable_postgresql=true` 后会额外创建带内置 pgvector 的 KubeBlocks PostgreSQL `16.4.0` Cluster、PostgreSQL RBAC、一次性 `pg-init` Job 与 `wait-for-postgresql` 初始化容器；数据库记录存入 PostgreSQL，配置、工作区、凭据和浏览器配置仍然保存在 `/data`。
+本 Sealos 模板将固定版本的 Octop `1.0.3b12` 镜像作为加固的单副本 StatefulSet 运行，并挂载一个 `1Gi` ReadWriteOnce 卷到 `/data`，同时提供一个 ClusterIP Service、一个公网 HTTPS Ingress 和一个 Sealos App 入口。默认分支使用位于 `/data/.octop/octop.db` 的 SQLite。开启 `enable_postgresql=true` 后会额外创建带内置 pgvector 的 KubeBlocks PostgreSQL `16.4.0` Cluster、一次性 `pg-init` Job 与 `wait-for-postgresql` 初始化容器；数据库记录存入 PostgreSQL，配置、工作区、凭据和浏览器配置仍然保存在 `/data`。
 
 必填的 `admin_password` 输入会在首次启动时通过 `OCTOP_DEFAULT_PASSWORD` 创建初始 `admin` 账户。容器会把凭据写入 `/data/.octop/credential.txt`，公网地址会跳转到 `/login`，管理员完成滑块验证后即可登录。2026-12-20 的线上验证覆盖了 SQLite 与 PostgreSQL 两个分支：管理员登录、用户管理与新建用户、创建智能体、WebSocket `ping`/`pong`、已认证 API 访问、未认证 API 返回 HTTP `401`、已认证但不存在的路由返回 HTTP `404`、替换 Pod 后数据保留以及应用日志清洁。模板不内置模型供应商凭据；在使用聊天或启动专家运行时，请先在「管理 → 模型配置」中添加 LLM 供应商。
 
@@ -24,7 +24,7 @@ Octop 是一个开源、自托管的多用户、多智能体 AI 助手，将对�
 
 - 一个能够调度单副本 StatefulSet 的 Sealos 工作区，已验证资源为请求 `200m` CPU / `51Mi` 内存、上限 `2` CPU / `512Mi` 内存，并需要一个位于 `openebs-backup` 的 `1Gi` ReadWriteOnce 卷。
 - 必填的 `admin_password` 部署输入。密码至少 8 位且同时包含字母和数字；Octop 的密码策略会拒绝常见弱密码。
-- 可选的 `enable_postgresql=true` 部署分支，会增加一个单副本 KubeBlocks PostgreSQL `16.4.0` Cluster、PostgreSQL RBAC、一个 `pg-init` Job、一个 `wait-for-postgresql` 初始化容器以及位于 `openebs-backup` 的第二个 `1Gi` ReadWriteOnce 卷。该分支启用 `KB_EMBEDDED_PGVECTOR=on`，并在应用启动前验证 PostgreSQL 的 `vector` 扩展。
+- 可选的 `enable_postgresql=true` 部署分支，会增加一个单副本 KubeBlocks PostgreSQL `16.4.0` Cluster、一个 `pg-init` Job、一个 `wait-for-postgresql` 初始化容器以及位于 `openebs-backup` 的第二个 `1Gi` ReadWriteOnce 卷。该分支启用 `KB_EMBEDDED_PGVECTOR=on`，并在应用启动前验证 PostgreSQL 的 `vector` 扩展。
 - 一个启用 TLS 终止、HTTP/1.1 WebSocket 升级、最大 `32m` 请求体和较长代理超时的公网 HTTPS 主机名。根路径 Ingress 会在同一生成主机上发布 SPA、REST API 与智能体聊天 WebSocket 端点。
 - 支持 JavaScript、WebSocket 和本地存储的现代浏览器。登录页面会出现滑块验证；Web UI 将界面语言偏好保存在 `localStorage` 的 `octop:ui-locale` 键中（值为 `en` 或 `zh`）。
 - 用于真实聊天和智能体运行的外部 LLM 供应商连接。Octop 支持 OpenAI 兼容 API、DashScope、Ollama 等预设，均在管理界面配置；本模板不包含任何 API Key 或供应商密钥。
@@ -51,14 +51,14 @@ Octop 是一个开源、自托管的多用户、多智能体 AI 助手，将对�
 - **StatefulSet（`${{ defaults.app_name }}`）**：运行一个加固副本，设置 `revisionHistoryLimit: 1`，`serviceName` 与生成的应用名一致，Launchpad 最小与最大副本注解均固定为 `1`。Pod 禁用 ServiceAccount Token 自动挂载，设置 60 秒终止宽限期，以非 root UID/GID `1000:1000`、`fsGroup: 1000`、`fsGroupChangePolicy: OnRootMismatch` 和 `RuntimeDefault` seccomp 运行，并移除全部 Linux capabilities、禁止提权。
 - **Octop 主容器（`${{ defaults.app_name }}`）**：运行 `ghcr.io/tencentcloud/octop:1.0.3b12@sha256:4d01f034cf339e0446966e616494b2cb92eca263bb0fd3586277eeb279d2f60a`，`imagePullPolicy: IfNotPresent`。容器使用镜像入口，监听 `0.0.0.0:8088`，提供仪表盘与 API，并在 `/api/agents/<agent-id>/chat/ws` 暴露聊天 WebSocket。
 - **应用数据卷（`vn-data`）**：`volumeClaimTemplates` 在 `openebs-backup` 上请求 `1Gi` ReadWriteOnce，带 `annotations.path: /data` 与 `annotations.value: '1'`，挂载到 `/data`，并生成 PVC `vn-data-<app_name>-0`。该卷保存 `/data/.octop`（SQLite 数据库、配置、凭据、智能体工作区与上传文件）以及 `/data/.octop-browser`（浏览器配置与录制回放数据）。
-- **可选 KubeBlocks PostgreSQL Cluster 与 RBAC（`${{ defaults.app_name }}-pg`）**：仅在 `enable_postgresql` 为 `true` 时创建。模板生成名为 `<app_name>-pg` 的 `ServiceAccount`、`Role`、`RoleBinding`，以及一个 `apps.kubeblocks.io/v1alpha1` `Cluster`，使用 `postgresql-16.4.0`、`clusterDefinitionRef: postgresql`、一个 `postgresql` 组件副本、`disableExporter: true`、`enabledLogs: [running]`、`switchPolicy.type: Noop`、`terminationPolicy: Delete`、优先 Pod 反亲和，以及注解 `kubeblocks.io/extra-env: '{"KB_EMBEDDED_PGVECTOR":"on"}'`。
+- **可选 KubeBlocks PostgreSQL Cluster（`${{ defaults.app_name }}-pg`）**：仅在 `enable_postgresql` 为 `true` 时创建（最小权限数据库 Pod RBAC 由 KubeBlocks 自动管理并随集群删除清理）。模板生成一个 `apps.kubeblocks.io/v1alpha1` `Cluster`，使用 `postgresql-16.4.0`、`clusterDefinitionRef: postgresql`、一个 `postgresql` 组件副本、`disableExporter: true`、`enabledLogs: [running]`、`switchPolicy.type: Noop`、`terminationPolicy: Delete`、优先 Pod 反亲和，以及注解 `kubeblocks.io/extra-env: '{"KB_EMBEDDED_PGVECTOR":"on"}'`。
 - **可选 PostgreSQL 数据卷（`data`）**：KubeBlocks Cluster 在 `openebs-backup` 上请求 `1Gi` ReadWriteOnce，并生成 PVC `data-<app_name>-pg-postgresql-0`，保存数据库记录、用户、智能体、对话、知识库元数据与扩展状态。
 - **可选 `pg-init` Job（`${{ defaults.app_name }}-pg-init`）**：一个加固的一次性 `batch/v1` Job，以 UID/GID `70` 运行 `public.ecr.aws/docker/library/postgres:16.4-alpine`。它最多尝试 300 次 `pg_isready`，在不存在时创建 `octop` 数据库，并执行 `CREATE EXTENSION IF NOT EXISTS vector`。Job 设置 `backoffLimit: 8`、`activeDeadlineSeconds: 900` 和 `ttlSecondsAfterFinished: 300`。
 - **可选 `wait-for-postgresql` 初始化容器**：仅在 `enable_postgresql` 为 `true` 时加入 StatefulSet。它使用相同的 PostgreSQL `16.4` Alpine 镜像轮询 `octop` 数据库，直到 `pg_extension` 中存在 `vector`，随后退出并启动 Octop 容器。
 - **应用 Service（`${{ defaults.app_name }}`）**：一个 ClusterIP Service 在端口 `80` 暴露名为 `http` 的端口，并转发到容器端口 `8088`。
 - **根路径 Ingress（`${{ defaults.app_name }}`）**：使用平台证书 Secret 发布 `https://<app_host>.<Sealos domain>`，强制 TLS 跳转，使用 HTTP 后端协议，接受最大 `32m` 请求体，配置 `64k` 缓冲与 `4 128k` 大请求头，禁用代理缓冲，使用 HTTP/1.1，设置 300 秒代理读写超时，并为常见静态资源配置 30 天缓存。
 - **Sealos App 入口（`${{ defaults.app_name }}`）**：名为 `Octop` 的 `link` App，设置 `displayType: normal` 与生成的 HTTPS URL，为 Launchpad、Desktop 和 Canvas 提供入口。
-- **运行时资源清单**：默认 SQLite 分支创建一个包含主容器的 StatefulSet、一个 `1Gi` PVC、一个 Service、一个 Ingress 和一个 App 入口。`enable_postgresql=true` 分支额外创建一个 KubeBlocks `Cluster`、PostgreSQL RBAC、一个 `pg-init` Job、一个 `wait-for-postgresql` 初始化容器和第二个 `1Gi` PVC。模板不创建对象存储桶、Redis、消息队列、ConfigMap 或自定义 Secret 资源。
+- **运行时资源清单**：默认 SQLite 分支创建一个包含主容器的 StatefulSet、一个 `1Gi` PVC、一个 Service、一个 Ingress 和一个 App 入口。`enable_postgresql=true` 分支额外创建一个 KubeBlocks `Cluster`、一个 `pg-init` Job、一个 `wait-for-postgresql` 初始化容器和第二个 `1Gi` PVC。模板不创建对象存储桶、Redis、消息队列、ConfigMap 或自定义 Secret 资源。
 
 **配置：**
 
@@ -101,7 +101,7 @@ Sealos 将 Kubernetes 计算、持久存储、公网 HTTPS 网络与应用运维
 
 1. 打开 [Octop 模板](https://sealos.io/products/app-store/octop) 并点击 **Deploy Now**。
 2. 输入至少 8 位且同时包含字母和数字的强 `admin_password`。保持 `enable_postgresql` 关闭可使用 SQLite 单副本默认拓扑；设为 `true` 可部署带 pgvector 的托管 KubeBlocks PostgreSQL `16.4` Cluster。确认生成的应用名与主机后提交部署。
-3. 镜像和可选数据库就绪后，典型部署会在 2-3 分钟内完成。打开 Canvas 检查 Octop StatefulSet、Pod、PVC、Service、Ingress 与 App 入口；PostgreSQL 模式下还应检查 `<app_name>-pg` Cluster 与 RBAC、`<app_name>-pg-init` Job、`wait-for-postgresql` 初始化容器以及两个 PVC。
+3. 镜像和可选数据库就绪后，典型部署会在 2-3 分钟内完成。打开 Canvas 检查 Octop StatefulSet、Pod、PVC、Service、Ingress 与 App 入口；PostgreSQL 模式下还应检查 `<app_name>-pg` Cluster、`<app_name>-pg-init` Job、`wait-for-postgresql` 初始化容器以及两个 PVC。
 4. 等待 Octop Pod 显示 `1/1 Running` 且重启次数为零，并确认 `vn-data-<app_name>-0` 显示 `Bound`。PostgreSQL 模式下还需确认 Cluster 显示 `Running`、PostgreSQL Pod 显示 `4/4 Running`、`data-<app_name>-pg-postgresql-0` 显示 `Bound`、`pg-init` Job 显示 `1/1`。确认健康检查返回 HTTP `200`：
 
 ```bash

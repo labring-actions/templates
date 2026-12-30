@@ -40,7 +40,7 @@ HLBuilder 帮助自托管用户在采购硬件前规划家庭实验室、LAN 聚
 **架构组件：**
 
 - **Template CR（`Template/homelab-builder`）**：声明元数据、图标、截图、README 链接、`tool` 和 `dev-ops` 分类、自动生成的 `app_name`/`app_host`/`jwt_secret`，以及可选 `google_client_id` 输入。
-- **PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 KubeBlocks `postgresql-16.4.0` 单副本集群，包含 `ServiceAccount`、`Role`、`RoleBinding`，请求 `50m / 51Mi`、上限 `500m / 512Mi`，挂载 `openebs-backup` 上 `1Gi` ReadWriteOnce PVC。
+- **PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 KubeBlocks `postgresql-16.4.0` 单副本集群，由 KubeBlocks 自动管理最小权限 Pod RBAC，请求 `50m / 51Mi`、上限 `500m / 512Mi`，挂载 `openebs-backup` 上 `1Gi` ReadWriteOnce PVC。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：一次性 `postgres:16.4-alpine` Job，等待 PostgreSQL 就绪后幂等创建 `homelab_builder` 数据库并启用 `pgcrypto` 扩展。
 - **前端 ConfigMap（`${{ defaults.app_name }}`）**：提供 `/etc/nginx/conf.d/default.conf`（键名 `vn-etcvn-nginxvn-confvn-dvn-defaultvn-conf`），将 `/api/`、`/api/assistant/`（SSE）、`/mcp`、`/auth/` 与 `/health` 反向代理至后端 Service FQDN。
 - **IPAM Deployment 与 Service（`${{ defaults.app_name }}-ipam`）**：运行 `ghcr.io/butterski/homelab-builder-ipam:sha-a713097`，监听 `8081` 端口并配置 `/health` 探针。

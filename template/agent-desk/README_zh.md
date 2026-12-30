@@ -22,7 +22,7 @@ AgentDesk 为希望以 AI 优先接待并保留人工接管能力的团队提供
 
 ## AgentDesk 托管依赖
 
-模板包含完整应用运行时：一个含 AgentDesk 主容器与 Qdrant sidecar 的 StatefulSet、一个保存启动脚本的 ConfigMap、一个 ClusterIP Service、一个根路径 TLS Ingress、一个 Sealos App 入口，以及两个容器共享的 1Gi ReadWriteOnce 卷。启用 `enable_mysql` 时，模板还会创建 KubeBlocks RBAC 资源、一个使用 1Gi 数据声明的 `ac-mysql-8.0.30-1` MySQL Cluster 和条件生成的 `wait-for-mysql` init 容器。模板不包含 Redis、消息代理或对象存储桶。
+模板包含完整应用运行时：一个含 AgentDesk 主容器与 Qdrant sidecar 的 StatefulSet、一个保存启动脚本的 ConfigMap、一个 ClusterIP Service、一个根路径 TLS Ingress、一个 Sealos App 入口，以及两个容器共享的 1Gi ReadWriteOnce 卷。启用 `enable_mysql` 时，模板还会创建一个使用 1Gi 数据声明的 `ac-mysql-8.0.30-1` MySQL Cluster 和条件生成的 `wait-for-mysql` init 容器。模板不包含 Redis、消息代理或对象存储桶。
 
 需要生成 AI 回复、嵌入、重排或运行 Workflow 时，请单独提供模型提供方凭据。上游文档涵盖兼容 OpenAI 的端点、模型限制和嵌入配置。WhatsApp、Telegram 或企业消息等可选外部渠道需要各自凭据和可访问的 API。AgentDesk Pod 需要出站 HTTPS 连接这些提供方。
 
@@ -54,7 +54,7 @@ AgentDesk 为希望以 AI 优先接待并保留人工接管能力的团队提供
 - **根路径 Ingress（`${{ defaults.app_name }}`）**：发布 `https://<app_host>.<Sealos 域名>` 并启用 TLS，将 HTTP 重定向到 HTTPS，把 `/` 路由到应用 Service，允许最大 `32m` 的请求体，设置 64k 客户端与代理缓冲区以及扩大的请求头缓冲区，使用 HTTP 后端代理，配置 300 秒读写超时，并缓存常见脚本、样式与图片资源 30 天。
 - **Sealos App 入口（`${{ defaults.app_name }}`）**：一个 `app.sealos.io/v1` 链接，用于从 Launchpad 与 Desktop 打开生成的 HTTPS 地址。
 - **持久化应用卷（`vn-appvn-data`）**：一个使用 `openebs-backup` 的 1Gi ReadWriteOnce PVC，在 AgentDesk 容器中挂载到 `/app/data`，在 Qdrant 容器中挂载到 `/qdrant/storage`。它持久化 `/app/data/app.db` 的 SQLite 数据、`/app/data/config.yaml` 的生成配置、`/app/data/storage` 下的上传文件、`/qdrant/storage/qdrant` 下的 Qdrant 集合，以及 `/qdrant/storage/qdrant-snapshots` 下的快照。
-- **可选 KubeBlocks MySQL Cluster（`${{ defaults.app_name }}-mysql`）**：仅在 `enable_mysql` 为 `true` 时创建，包含一个使用 `apecloud-mysql` 与版本 `ac-mysql-8.0.30-1` 的 `mysql` 组件，启用 `monitor: true`、`switchPolicy: Noop`、单副本，并在 `openebs-backup` 上使用 1Gi ReadWriteOnce 数据声明。同后缀的 KubeBlocks RBAC 资源为 operator 提供访问权限，operator 创建数据库 Service 与 init 容器和应用使用的 `${{ defaults.app_name }}-mysql-conn-credential` Secret。
+- **可选 KubeBlocks MySQL Cluster（`${{ defaults.app_name }}-mysql`）**：仅在 `enable_mysql` 为 `true` 时创建，包含一个使用 `apecloud-mysql` 与版本 `ac-mysql-8.0.30-1` 的 `mysql` 组件，启用 `monitor: true`、`switchPolicy: Noop`、单副本，并在 `openebs-backup` 上使用 1Gi ReadWriteOnce 数据声明。KubeBlocks 会自动管理最小权限的数据库 Pod RBAC（绑定 `kubeblocks-cluster-pod-role` 的 `kb-<cluster>`）并在删除集群时自动清理，同时创建数据库 Service 与 init 容器和应用使用的 `${{ defaults.app_name }}-mysql-conn-credential` Secret。
 
 **配置：**
 

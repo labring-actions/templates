@@ -38,7 +38,7 @@ Because CrawlSEO validates `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` at boot
 
 - **App Deployment (`${{ defaults.app_name }}`)**: Single-replica CrawlSEO `0.4.0` web server on port `3000`, probing `GET /api/health`, preceded by `wait-for-pg`.
 - **Worker Deployment (`${{ defaults.app_name }}-worker`)**: Single-replica background job runner executing `node worker.cjs` (`WORKER_MODE=worker`), preceded by `wait-for-migrations`.
-- **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` single-replica database with RBAC and `1Gi` `ReadWriteOnce` storage on `openebs-backup`.
+- **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` single-replica database with KubeBlocks-managed pod RBAC and `1Gi` `ReadWriteOnce` storage on `openebs-backup`.
 - **Database Init Job (`${{ defaults.app_name }}-pg-init`)**: Uses `postgres:16.4-alpine` to idempotently create the `crawlseo` database.
 - **Service and Ingress (`${{ defaults.app_name }}`)**: `ClusterIP` port `80` -> `3000`, HTTPS Ingress with automatic TLS, `32m` body limit, and `300s` timeouts.
 - **App CR (`${{ defaults.app_name }}`)**: Registers the Sealos launch card pointing to `https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}`.

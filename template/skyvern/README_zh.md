@@ -6,7 +6,7 @@ Skyvern 是一个开源浏览器自动化平台，使用 LLM 与计算机视觉�
 
 ## 关于 Skyvern 托管
 
-此 Sealos 模板将固定版本的 Skyvern `v1.0.58` 后端、Skyvern UI 和带认证的 nginx 代理作为三个容器部署在一个单副本 StatefulSet 中。该栈包含 `openebs-backup` 上的三个 `1Gi` ReadWriteOnce 卷、一个 ClusterIP Service、一个公网 HTTPS Ingress 和一个 Sealos App 入口。默认数据库为位于 `/data/skyvern.db` 的 SQLite。设置 `enable_postgresql=true` 会添加 KubeBlocks PostgreSQL `16.4.0` Cluster、PostgreSQL RBAC、一次性 `pg-init` Job、`wait-for-postgresql` 初始化容器和一个 `1Gi` PostgreSQL 卷。设置 `enable_s3_storage=true` 会创建四个私有 Sealos `ObjectStorageBucket`，分别存储产物、截图、浏览器会话和上传文件。
+此 Sealos 模板将固定版本的 Skyvern `v1.0.58` 后端、Skyvern UI 和带认证的 nginx 代理作为三个容器部署在一个单副本 StatefulSet 中。该栈包含 `openebs-backup` 上的三个 `1Gi` ReadWriteOnce 卷、一个 ClusterIP Service、一个公网 HTTPS Ingress 和一个 Sealos App 入口。默认数据库为位于 `/data/skyvern.db` 的 SQLite。设置 `enable_postgresql=true` 会添加 KubeBlocks PostgreSQL `16.4.0` Cluster、一次性 `pg-init` Job、`wait-for-postgresql` 初始化容器和一个 `1Gi` PostgreSQL 卷。设置 `enable_s3_storage=true` 会创建四个私有 Sealos `ObjectStorageBucket`，分别存储产物、截图、浏览器会话和上传文件。
 
 公网入口使用由必填部署输入 `ui_username` 和 `ui_password` 配置的 HTTP Basic Authentication。认证后浏览器会打开 `/discover`；线上验证覆盖了 `/discover`、`/agents`、`/runs`、`/schedules` 和 `/settings`，创建了 New Agent 工作流、进入 Studio，并启动了 Studio 的 Live 浏览器。后端、UI 和 nginx 的 Pod 日志保持干净，没有持续 5xx、traceback 或配置错误。模板不包含 LLM 供应商凭据，因此在 Settings → Custom LLMs 添加 Ollama、OpenRouter 或 OpenAI-compatible 供应商前，初始界面会显示 "LLM setup required"。
 
@@ -24,7 +24,7 @@ Skyvern 是一个开源浏览器自动化平台，使用 LLM 与计算机视觉�
 
 - 一个可调度单副本 StatefulSet 的 Sealos 工作区：后端请求 `400m` CPU / `204Mi` 内存、上限 `4` CPU / `2048Mi` 内存；Skyvern UI 请求 `200m` / `12Mi`、上限 `2` / `128Mi`；nginx 请求 `50m` / `12Mi`、上限 `500m` / `128Mi`；并在 `openebs-backup` 上使用三个 `1Gi` ReadWriteOnce 卷。
 - 公网 HTTP Basic Authentication 弹窗所需的必填部署输入 `ui_username` 和 `ui_password`。两个值都必须非空，且不能包含冒号或换行符。
-- 可选的 `enable_postgresql=true` 分支会添加一个单副本 KubeBlocks PostgreSQL `16.4.0` Cluster、PostgreSQL RBAC 资源、一个 `pg-init` Job、一个 `wait-for-postgresql` 初始化容器，以及 `openebs-backup` 上的第四个 `1Gi` ReadWriteOnce 卷。该分支启用 `pg_trgm` 扩展，并在 Skyvern 启动前运行 Alembic 迁移。
+- 可选的 `enable_postgresql=true` 分支会添加一个单副本 KubeBlocks PostgreSQL `16.4.0` Cluster、一个 `pg-init` Job、一个 `wait-for-postgresql` 初始化容器，以及 `openebs-backup` 上的第四个 `1Gi` ReadWriteOnce 卷。该分支启用 `pg_trgm` 扩展，并在 Skyvern 启动前运行 Alembic 迁移。
 - 可选的 `enable_s3_storage=true` 分支会创建四个私有 Sealos `ObjectStorageBucket` 资源（`<app_name>-artifacts`、`<app_name>-screenshots`、`<app_name>-browser-sessions` 和 `<app_name>-uploads`），并将其名称与对象存储凭据注入后端。
 - 一个带 TLS 终止、HTTP/1.1 WebSocket 升级支持、`32m` 请求体和 300 秒代理超时的公网 HTTPS 主机名。根 Ingress 在同一生成主机上发布 SPA、REST API、上传路由、产物路由和浏览器流式流量。
 - 一个支持 JavaScript 和 WebSocket 的现代浏览器，用于访问 Skyvern UI。真实智能体执行需要 Ollama、OpenRouter 或 OpenAI-compatible 端点等外部 LLM 供应商；此模板不包含 API Key 或模型凭据。
@@ -54,7 +54,7 @@ Skyvern 是一个开源浏览器自动化平台，使用 LLM 与计算机视觉�
 - **Nginx 容器（`nginx`）**：以非 root UID/GID `101:101` 运行 `nginxinc/nginx-unprivileged:1.31.7-alpine-slim`，监听端口 `8088`。启动时它从 `ui_username` 和 `ui_password` 生成权限为 `0600` 的 `/tmp/.htpasswd`，为浏览器和产物路由终止 HTTP Basic Authentication，将 API 路由转发到后端，并暴露无需认证的 `/healthz` 端点。
 - **应用 ConfigMap（`${{ defaults.app_name }}`）**：保存 `start-backend`、`start-ui`、`start-nginx` 和 nginx `default.conf`。这些脚本在启用 SQLite 时初始化 SQLite Schema 和 Alembic 状态，等待后端就绪与共享凭据，并在容器启动时生成 Basic Auth 文件。
 - **应用持久卷声明（`vn-data`、`vn-appvn-skyvern`、`vn-devvn-shm`）**：在 `openebs-backup` 上使用三个 `1Gi` ReadWriteOnce 卷，分别挂载到 `/data`、`/app/.skyvern` 和 `/dev/shm`。`/data` 在默认模式下保存 SQLite 数据库 `/data/skyvern.db`，以及产物、视频、HAR 文件、日志、临时数据、下载文件、浏览器会话和本地凭据库的运行路径。`/app/.skyvern` 保存后端与 UI 共享的 `.env` 和 `credentials.toml`。`/dev/shm` 为有头 Chromium 浏览器提供共享内存。
-- **可选的 KubeBlocks PostgreSQL Cluster 与 RBAC（`${{ defaults.app_name }}-pg`）**：在 `enable_postgresql` 为 `true` 时创建。它会生成名为 `<app_name>-pg` 的 `ServiceAccount`、`Role` 和 `RoleBinding`，以及使用 `postgresql-16.4.0` 的 `apps.kubeblocks.io/v1alpha1` `Cluster`：`clusterDefinitionRef: postgresql`、一个 `postgresql` 组件副本、`disableExporter: true`、`enabledLogs: [running]`、`switchPolicy.type: Noop`、`terminationPolicy: Delete`、优先 Pod 反亲和，以及 `data` 卷声明模板。
+- **可选的 KubeBlocks PostgreSQL Cluster（`${{ defaults.app_name }}-pg`）**：在 `enable_postgresql` 为 `true` 时创建（最小权限数据库 Pod RBAC 由 KubeBlocks 自动管理并随集群删除清理）。它会生成使用 `postgresql-16.4.0` 的 `apps.kubeblocks.io/v1alpha1` `Cluster`：`clusterDefinitionRef: postgresql`、一个 `postgresql` 组件副本、`disableExporter: true`、`enabledLogs: [running]`、`switchPolicy.type: Noop`、`terminationPolicy: Delete`、优先 Pod 反亲和，以及 `data` 卷声明模板。
 - **可选的 PostgreSQL 数据卷（`data`）**：KubeBlocks Cluster 在 `openebs-backup` 上请求 `1Gi` ReadWriteOnce，并创建 PVC `data-<app_name>-pg-postgresql-0`，用于保存 Skyvern 工作流、组织、任务与扩展数据。
 - **可选的 `pg-init` Job（`${{ defaults.app_name }}-pg-init`）**：一个加固的一次性 `batch/v1` Job，以 UID/GID `70:70` 运行 `public.ecr.aws/docker/library/postgres:16.4-alpine`。它等待 PostgreSQL 就绪最多 300 次尝试，在缺失时创建 `skyvern` 数据库，并运行 `CREATE EXTENSION IF NOT EXISTS pg_trgm`。Job 使用 `backoffLimit: 5`、`activeDeadlineSeconds: 600` 和 `ttlSecondsAfterFinished: 300`。
 - **可选的 `wait-for-postgresql` 初始化容器**：仅在 `enable_postgresql` 为 `true` 时加入 StatefulSet。它轮询 `skyvern` 数据库直到 `pg_extension` 中出现 `pg_trgm`，随后退出，使后端容器可以运行 Alembic 迁移并启动。
@@ -63,7 +63,7 @@ Skyvern 是一个开源浏览器自动化平台，使用 LLM 与计算机视觉�
 - **应用 Service（`${{ defaults.app_name }}`）**：ClusterIP Service 在端口 `80` 暴露命名端口 `http`，并将其转发到 nginx 容器的端口 `8088`。
 - **根 Ingress（`${{ defaults.app_name }}`）**：使用平台证书 Secret 发布 `https://<app_host>.<Sealos domain>`，强制 TLS 跳转，使用 HTTP 后端协议，允许最大 `32m` 请求体，配置 `64k` 缓冲区和 `4 128k` 大客户端请求头，关闭代理缓冲，使用 HTTP/1.1，设置 300 秒代理读写超时，并将常见静态资源缓存 30 天。
 - **Sealos App 入口（`${{ defaults.app_name }}`）**：名为 `Skyvern` 的 `link` App，使用 `displayType: normal` 和生成的 HTTPS URL，提供 Launchpad、Desktop 与 Canvas 访问入口。
-- **运行时清单**：SQLite 与本地存储分支创建一个包含三个容器的 StatefulSet、两个 ConfigMap、三个 PVC、一个 Service、一个 Ingress 和一个 App 入口。`enable_postgresql=true` 会增加一个 KubeBlocks `Cluster`、三个 RBAC 资源、一个 `pg-init` Job、一个 `wait-for-postgresql` 初始化容器和一个 PostgreSQL PVC。`enable_s3_storage=true` 会用四个私有 `ObjectStorageBucket` 替代本地存储标记 ConfigMap。模板不创建 Redis、消息队列或独立的自定义 Secret 资源。
+- **运行时清单**：SQLite 与本地存储分支创建一个包含三个容器的 StatefulSet、两个 ConfigMap、三个 PVC、一个 Service、一个 Ingress 和一个 App 入口。`enable_postgresql=true` 会增加一个 KubeBlocks `Cluster`、一个 `pg-init` Job、一个 `wait-for-postgresql` 初始化容器和一个 PostgreSQL PVC。`enable_s3_storage=true` 会用四个私有 `ObjectStorageBucket` 替代本地存储标记 ConfigMap。模板不创建 Redis、消息队列或独立的自定义 Secret 资源。
 
 **配置：**
 

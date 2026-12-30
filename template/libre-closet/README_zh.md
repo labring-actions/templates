@@ -23,7 +23,7 @@ Libre Closet 把服装照片、分类、品牌、尺码、颜色、洗涤说明�
 
 ## Libre Closet 托管依赖
 
-模板会创建 Libre Closet StatefulSet、随机 JWT 签名密钥、存储模式或数据库模式 ConfigMap、ClusterIP Service、HTTPS Ingress 和 Sealos App 入口。默认路径额外创建 1Gi 应用持久卷。PostgreSQL 路径额外创建 KubeBlocks PostgreSQL 16.4 集群、数据库初始化 Job、`wait-for-postgres` 初始化容器、RBAC 资源和迁移补丁 ConfigMap。S3 路径额外创建私有 `ObjectStorageBucket`，并读取 Sealos 管理的对象存储 Secret。
+模板会创建 Libre Closet StatefulSet、随机 JWT 签名密钥、存储模式或数据库模式 ConfigMap、ClusterIP Service、HTTPS Ingress 和 Sealos App 入口。默认路径额外创建 1Gi 应用持久卷。PostgreSQL 路径额外创建 KubeBlocks PostgreSQL 16.4 集群、数据库初始化 Job、`wait-for-postgres` 初始化容器和迁移补丁 ConfigMap。S3 路径额外创建私有 `ObjectStorageBucket`，并读取 Sealos 管理的对象存储 Secret。
 
 ### 部署依赖
 

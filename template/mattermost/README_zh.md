@@ -51,7 +51,6 @@ Mattermost 将团队聊天、线程会话、私信、文件共享、搜索、Pla
 - **插件卷**：`/mattermost/plugins` 和 `/mattermost/client/plugins` 上各一个 1Gi 卷。
 - **Service 与 Ingress**：ClusterIP Service 将 `80` 端口转发到命名 `http` 端口；HTTPS Ingress 发布生成的域名，启用 TLS 跳转、32MiB 请求体、64KiB 头缓冲和 300 秒代理超时。
 - **Sealos App 入口**：桌面快捷方式，打开生成的公网 HTTPS 地址。
-- **PostgreSQL 访问资源**：KubeBlocks 集群使用的 ServiceAccount、Role 和 RoleBinding。
 
 **配置：**
 

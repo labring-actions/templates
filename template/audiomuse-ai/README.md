@@ -35,7 +35,7 @@ No default username or password is baked into the image. On first visit, `/` red
 
 - **Flask StatefulSet (`${{ defaults.app_name }}`)**: Single-replica AudioMuse-AI `3.8.4` web server running with `SERVICE_TYPE=flask`, Gunicorn on port `8000`, `wait-for-pg` init container, and `1Gi` `ReadWriteOnce` plugin storage at `/app/plugin/installed`.
 - **Worker StatefulSet (`${{ defaults.app_name }}-worker`)**: Single-replica AudioMuse-AI `3.8.4` queue worker running with `SERVICE_TYPE=worker` (`queue-worker-default`, `queue-worker-high`, `queue-maintenance`), `wait-for-pg` init container, headless Service (`${{ defaults.app_name }}-worker`), and its own `1Gi` `ReadWriteOnce` plugin storage at `/app/plugin/installed`.
-- **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` single-replica database with RBAC (`ServiceAccount`, `Role`, `RoleBinding`) and `1Gi` `ReadWriteOnce` data claim on `openebs-backup`.
+- **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` single-replica database with KubeBlocks-managed pod RBAC and `1Gi` `ReadWriteOnce` data claim on `openebs-backup`.
 - **Database Init Job (`${{ defaults.app_name }}-pg-init`)**: Uses `postgres:16.4-alpine` to wait for PostgreSQL, create `audiomusedb`, and enable the `unaccent` and `pg_trgm` extensions idempotently.
 - **Service (`${{ defaults.app_name }}`)**: `ClusterIP` Service mapping port `80` to container port `http` (`8000`).
 - **Ingress (`${{ defaults.app_name }}`)**: Public HTTPS Ingress with automatic TLS, `32m` body limit, and `300s` proxy timeouts.

@@ -8,7 +8,7 @@ PicPeak is an open-source, self-hosted photo and video gallery platform for phot
 
 PicPeak combines the web interface, Node.js API, background media workers, and storage integration in one all-in-one container. Galleries, clients, photos, expiry rules, branding, and analytics metadata live in SQLite or PostgreSQL. Photo originals, thumbnails, download archives, logs, and built-in backups live under the persistent `/data` volume, or photo bytes move to a private S3-compatible bucket when object storage is enabled.
 
-This template creates one PicPeak StatefulSet, a 1Gi ReadWriteOnce data volume, a ClusterIP Service, a root HTTPS Ingress, and a Sealos App entry. The default deployment uses SQLite with local storage. Setting `enable_postgres=true` adds a KubeBlocks PostgreSQL 16.4 Cluster, its RBAC resources, a database creation Job, and a `wait-for-postgres` init container. Setting `enable_s3_storage=true` adds one private `ObjectStorageBucket` and switches the application storage backend from local files to S3.
+This template creates one PicPeak StatefulSet, a 1Gi ReadWriteOnce data volume, a ClusterIP Service, a root HTTPS Ingress, and a Sealos App entry. The default deployment uses SQLite with local storage. Setting `enable_postgres=true` adds a KubeBlocks PostgreSQL 16.4 Cluster, a database creation Job, and a `wait-for-postgres` init container. Setting `enable_s3_storage=true` adds one private `ObjectStorageBucket` and switches the application storage backend from local files to S3.
 
 The template seeds a super administrator from the `admin_email` and `admin_password` inputs when the database has no administrator. PicPeak requires that password to be changed immediately after the first sign-in. The generated HTTPS host serves the public gallery pages and the `/admin` console from the same application container.
 
@@ -22,7 +22,7 @@ The template seeds a super administrator from the `admin_email` and `admin_passw
 
 ## Dependencies for PicPeak Hosting
 
-The template supplies the PicPeak application, the persistent data volume, the Service, the HTTPS Ingress, and the App entry. The PostgreSQL option supplies the KubeBlocks Cluster, its RBAC resources, the `pg-init` Job, and the credential wiring. The object storage option supplies the private bucket and bucket-specific credentials. You provide a Sealos namespace with enough quota for one application Pod and one 1Gi volume, plus one PostgreSQL Pod and one 1Gi volume when `enable_postgres=true`.
+The template supplies the PicPeak application, the persistent data volume, the Service, the HTTPS Ingress, and the App entry. The PostgreSQL option supplies the KubeBlocks Cluster, the `pg-init` Job, and the credential wiring. The object storage option supplies the private bucket and bucket-specific credentials. You provide a Sealos namespace with enough quota for one application Pod and one 1Gi volume, plus one PostgreSQL Pod and one 1Gi volume when `enable_postgres=true`.
 
 The PicPeak container must reach the PostgreSQL Service on port `5432` in PostgreSQL mode. In S3 mode, the container and the browser both use the public object storage endpoint from the `object-storage-key` Secret; PicPeak's production SSRF policy rejects private or cluster-internal S3 endpoints. The bucket remains private, and unsigned object requests return HTTP 403.
 
@@ -54,7 +54,6 @@ The template does not configure SMTP. PicPeak works without outbound email, and 
 - **Optional private object storage bucket**: one `ObjectStorageBucket` named `<app-name>-private` with `policy: private`. The bucket stores originals, thumbnails, and download archives when S3 mode is selected.
 - **Object storage credentials**: the application reads the bucket name from `object-storage-key-<service-account>-<app-name>-private` and reads the access key, secret key, and external endpoint from the `object-storage-key` Secret.
 - **Optional PostgreSQL Cluster**: a KubeBlocks `postgresql` Cluster on `postgresql-16.4.0` with one replica, a 1Gi ReadWriteOnce data volume, and the `Noop` switch policy.
-- **PostgreSQL RBAC**: a dedicated ServiceAccount, Role, and RoleBinding for the KubeBlocks provider.
 - **`pg-init` Job**: waits for PostgreSQL, connects with `<app-name>-pg-conn-credential`, and creates the `picpeak` database when it is absent.
 - **`wait-for-postgres` init container**: runs `postgres:16.4-alpine`, waits for `SELECT 1` against the `picpeak` database, and gates the application container.
 - **Service**: a ClusterIP Service maps port `80` to the named `http` container port `3000`.

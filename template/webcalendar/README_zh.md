@@ -51,7 +51,6 @@ SQLite 分支适合单应用副本的个人和小团队部署。MySQL 分支把�
 - **WebCalendar ConfigMap**：挂载 Headless 安装脚本、设置写入脚本、拒绝 `/wizard/` 的 Apache 规则，以及包含 `Asia/Shanghai` 时区和 `128M` 内存限制的 PHP 配置。
 - **应用数据卷**：一个 1Gi ReadWriteOnce 卷挂载到 `/data`，保存 `/data/webcalendar.sqlite3` 和 `/data/cache` 查询缓存。
 - **KubeBlocks MySQL Cluster**：在 `enable_mysql=true` 时创建；包含一个 `ac-mysql-8.0.30-1` MySQL 组件、一个副本、`webcalendar_php8` 数据库、1Gi 数据卷，以及 `<app-name>-mysql-conn-credential` Secret 中的连接凭据。
-- **MySQL 支持资源**：ServiceAccount、Role 和 RoleBinding 带上 Sealos 数据库提供方使用的 `sealos-db-provider-cr` 标签。
 - **应用 Service**：ClusterIP Service 把 WebCalendar 的 `80` 端口提供给 Ingress 和内部客户端。
 - **MySQL Service**：KubeBlocks 暴露 `3306` 端口的可写 MySQL 端点，以及包含 MySQL 管理和 exporter 端口的 Headless Service。
 - **根路径 Ingress**：发布 `https://<app_host>.<Sealos 域名>`，启用 TLS、`32m` 请求体限制、64k 请求头和代理缓冲区、300 秒上游超时，以及静态资源 30 天缓存。

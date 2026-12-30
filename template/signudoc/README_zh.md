@@ -22,7 +22,7 @@ SignuDoc 为组织提供自有电子签名服务，适用于合同、保密协�
 
 ## SignuDoc 托管依赖
 
-本模板提供固定摘要的 SignuDoc 容器、一个 StatefulSet、应用 Service、启用 TLS 的 Ingress、Sealos App 入口、带专用 ServiceAccount 与 RBAC 资源的 KubeBlocks PostgreSQL 16.4、`pg-init` Job、`wait-for-database` 与 `migrate` 初始化容器、挂载到 `/data` 的 1Gi 应用卷以及 1Gi PostgreSQL 数据卷。两个卷都使用 `openebs-backup` 存储类。
+本模板提供固定摘要的 SignuDoc 容器、一个 StatefulSet、应用 Service、启用 TLS 的 Ingress、Sealos App 入口、KubeBlocks PostgreSQL 16.4（由 KubeBlocks 自动管理 Pod RBAC）、`pg-init` Job、`wait-for-database` 与 `migrate` 初始化容器、挂载到 `/data` 的 1Gi 应用卷以及 1Gi PostgreSQL 数据卷。两个卷都使用 `openebs-backup` 存储类。
 
 公共 HTTPS 由 Sealos Ingress 通过 `https://<app-host>.<Sealos 域名>` 提供。PostgreSQL 同时承担必需的应用数据库与元数据存储。文件存储使用挂载的 `/data` 卷；本模板不包含外部对象存储桶。上传限制为 PDF 文件不超过 20 MB 且不超过 1,000 页，Ingress 接受最大 32 MB 的请求体。
 
@@ -45,7 +45,7 @@ SignuDoc 为组织提供自有电子签名服务，适用于合同、保密协�
 - **SignuDoc StatefulSet（`${{ defaults.app_name }}`）**：单副本，设置 `revisionHistoryLimit: 1`、`serviceName: ${{ defaults.app_name }}`，Launchpad 副本上下限均为 `1`。主容器监听 `3000/tcp`，以 UID/GID `1000`、`fsGroup: 1000`、`RuntimeDefault` seccomp 运行，禁用权限提升，移除全部 Linux capabilities，并卸载 ServiceAccount Token。
 - **`wait-for-database` init 容器**：使用官方 PostgreSQL 16.4 Alpine 镜像并以 UID/GID `70` 运行，读取自动生成的 KubeBlocks 凭据 Secret，通过 `psql` 最多轮询 180 次数据库 `signudoc`，连通后再启动迁移容器。
 - **`migrate` init 容器**：使用固定版本的 SignuDoc 镜像执行 `node db/migrate.mjs`，连接 `DATABASE_URL`，在应用容器启动前幂等地应用全部内置迁移。
-- **KubeBlocks PostgreSQL 16.4 集群（`${{ defaults.app_name }}-pg`）**：包含一个 `postgresql` 组件，在 `openebs-backup` 上使用 1Gi ReadWriteOnce 数据卷，关闭 exporter，启用 running 日志，连接信息保存在自动生成的 `${{ defaults.app_name }}-pg-conn-credential` Secret 中。专用 ServiceAccount、Role 与 RoleBinding 供 KubeBlocks 管理。
+- **KubeBlocks PostgreSQL 16.4 集群（`${{ defaults.app_name }}-pg`）**：包含一个 `postgresql` 组件，在 `openebs-backup` 上使用 1Gi ReadWriteOnce 数据卷，关闭 exporter，启用 running 日志，连接信息保存在自动生成的 `${{ defaults.app_name }}-pg-conn-credential` Secret 中。KubeBlocks 自动管理最小权限数据库 Pod RBAC（绑定 `kubeblocks-cluster-pod-role` 的 `kb-<cluster>`），并在删除集群时自动清理。
 - **`pg-init` Job（`${{ defaults.app_name }}-pg-init`）**：等待 PostgreSQL 就绪，在数据库不存在时创建 `signudoc`，验证到该数据库的连接，最多重试 10 次，并在完成后 600 秒回收 Job 对象。
 - **文档卷（`vn-data-<app-name>-0`）**：由 `vn-data` volumeClaimTemplate 在 `openebs-backup` 上创建的 1Gi ReadWriteOnce 声明，挂载到 `/data`。SignuDoc 将上传与生成的文件保存在 `/data/users/<user-id>/envelopes/...` 和 `/data/users/<user-id>/templates/...` 等路径。
 - **应用 Service（`${{ defaults.app_name }}`）**：ClusterIP Service，对外暴露端口 `80/tcp`，并将流量转发至 SignuDoc 容器的 `http` 端口（`3000/tcp`）。
@@ -94,7 +94,7 @@ Sealos 线上验证确定了最低通过档位。`128Mi` 内存限制会在 7 �
 
 ## 为什么在 Sealos 上部署 SignuDoc？
 
-- **一键部署完整应用栈**：通过单个模板创建 SignuDoc StatefulSet、Service、TLS Ingress、持久化文档卷、KubeBlocks PostgreSQL 集群、RBAC 资源、数据库初始化 Job 与迁移容器。
+- **一键部署完整应用栈**：通过单个模板创建 SignuDoc StatefulSet、Service、TLS Ingress、持久化文档卷、KubeBlocks PostgreSQL 集群、数据库初始化 Job 与迁移容器。
 - **托管公共 HTTPS**：获得 Sealos 域名与 TLS 证书，并预置适合 PDF 签署流程的请求体大小、请求头缓冲区、超时与静态缓存设置。
 - **持久化文档与元数据**：将上传的 PDF 保存在挂载的 `/data` 卷，并将用户、信封、签名、模板与审计记录保存在 KubeBlocks PostgreSQL，在 Pod 替换后继续保留。
 - **Kubernetes 原生运维**：通过 Sealos Canvas 查看 StatefulSet、Pod、PVC、Service、Ingress、Job 与 KubeBlocks 集群。

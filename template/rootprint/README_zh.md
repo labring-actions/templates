@@ -54,7 +54,6 @@ Rootprint 是一个基于 Quickwit 的开源自托管日志与链路追踪搜索
 - **Template CR（`Template/rootprint`）**：声明标题 `Rootprint`、官方网站 `https://rootprint.io`、GitHub 仓库、作者 `rootprint`、中英文描述、Logo、截图、双语 README 链接、`monitor` 与 `tool` 分类，以及生成的 `app_name`、`app_host` 与 64 位 `auth_secret` 默认值。模板暴露默认值为 `'false'` 的布尔输入 `enable_s3_storage`。
 - **条件化对象存储（`ObjectStorageBucket/${{ defaults.app_name }}`）**：仅在 `enable_s3_storage=true` 时创建，设置 `spec.policy: private`，并带有 `cloud.sealos.io/app-deploy-manager` 标签。
 - **条件化本地存储标记（`ConfigMap/${{ defaults.app_name }}-storage-mode`）**：仅在 `enable_s3_storage=false` 时创建，保存 `storageMode: local`，使默认存储分支在部署拓扑中清晰可见。
-- **PostgreSQL RBAC（`${{ defaults.app_name }}-pg`）**：创建一个命名空间级 ServiceAccount、Role 与 RoleBinding，并带有 KubeBlocks 调谐 PostgreSQL Cluster 所需的标签。
 - **KubeBlocks PostgreSQL Cluster（`${{ defaults.app_name }}-pg`）**：使用 `postgresql-16.4.0`、一个 `postgresql` 组件副本、基于主机名的首选 Pod 反亲和、`SharedNode` 租户策略、`terminationPolicy: Delete`，以及 `openebs-backup` 上的一个 `1Gi` ReadWriteOnce `data` 卷。PostgreSQL 保存 Rootprint 账户、会话、Key、索引设置、视图、分享与审计记录。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：以 UID/GID `70:70` 运行 `public.ecr.aws/docker/library/postgres:16.4-alpine`，最多等待 PostgreSQL 480 秒进入就绪状态，并在缺失时创建 `rootprint` 数据库。该 Job 设置 `activeDeadlineSeconds: 900`、`backoffLimit: 8` 与 `ttlSecondsAfterFinished: 300`。
 - **Quickwit StatefulSet（`${{ defaults.app_name }}-quickwit`）**：以 UID/GID `1000:1000`、`fsGroup: 1000`、`RuntimeDefault` seccomp 与全部能力丢弃运行一个 `quickwit/quickwit:v0.9.1@sha256:3e0f079eb57dd5563f36a457e9a7a2963ff882316d6c77e3180ac3c59767a68f` 副本。它将 `1Gi` `vn-quickwitvn-qwdata` 卷挂载到 `/quickwit/qwdata`，并在首次启动时创建内置的 `otel-logs-v0_9` 与 `otel-traces-v0_9` 索引。
@@ -64,7 +63,7 @@ Rootprint 是一个基于 Quickwit 的开源自托管日志与链路追踪搜索
 - **Rootprint Service（`${{ defaults.app_name }}`）**：ClusterIP Service 暴露端口 `80`，转发到 Deployment 的命名 `http` 端口（`8282`），供 Ingress 使用。
 - **根路径 TLS Ingress（`${{ defaults.app_name }}`）**：将 `https://<app_host>.<SEALOS_CLOUD_DOMAIN>` 的 `/` 前缀路由到 Rootprint Service，强制 HTTP 跳转 HTTPS，使用 `${{ SEALOS_CERT_SECRET_NAME }}`，允许 `32m` 请求体，设置 64k 缓冲、300 秒代理读写超时，并将静态资源缓存 30 天。
 - **Sealos App 入口（`${{ defaults.app_name }}`）**：创建一个名为 `Rootprint` 的 `link` App，使用 `displayType: normal`、生成的 HTTPS URL 与模板 Logo，供 Launchpad、Desktop 与 Canvas 使用。
-- **运行时清单**：一个 Template、一个包含一个初始化容器与一个应用容器的 Deployment、一个 StatefulSet、一个 KubeBlocks PostgreSQL Cluster、一个 `pg-init` Job、PostgreSQL RBAC、三个 Service、一个 Ingress、一个 App、两个 `1Gi` 卷，以及一个私有 `ObjectStorageBucket` 或一个本地存储标记 ConfigMap。
+- **运行时清单**：一个 Template、一个包含一个初始化容器与一个应用容器的 Deployment、一个 StatefulSet、一个 KubeBlocks PostgreSQL Cluster、一个 `pg-init` Job、三个 Service、一个 Ingress、一个 App、两个 `1Gi` 卷，以及一个私有 `ObjectStorageBucket` 或一个本地存储标记 ConfigMap。
 
 **配置：**
 

@@ -8,7 +8,7 @@ Safebucket is an open-source file sharing platform where uploads and downloads t
 
 Safebucket combines a Go API, a React web interface, background workers, and pluggable storage into one application container. Bucket metadata, users, memberships, share links, file versions, comments, and audit records live in SQLite or PostgreSQL. File bytes live in a private S3-compatible bucket, and the browser transfers them through time-limited presigned URLs.
 
-This template creates one Safebucket StatefulSet, one private `ObjectStorageBucket`, a 1Gi data volume, a ClusterIP Service, a root HTTPS Ingress, and a Sealos App entry. The default SQLite path stores the database at `/app/data/safebucket.db`. Setting `enable_postgres=true` adds a KubeBlocks PostgreSQL 16.4 Cluster, RBAC resources, a database creation Job, a `wait-for-postgres` init container, and database wiring from the generated credential Secret.
+This template creates one Safebucket StatefulSet, one private `ObjectStorageBucket`, a 1Gi data volume, a ClusterIP Service, a root HTTPS Ingress, and a Sealos App entry. The default SQLite path stores the database at `/app/data/safebucket.db`. Setting `enable_postgres=true` adds a KubeBlocks PostgreSQL 16.4 Cluster, a database creation Job, a `wait-for-postgres` init container, and database wiring from the generated credential Secret.
 
 The template seeds an administrator from the `admin_email` and `admin_password` inputs on every start. Local email and password authentication is enabled, email verification is not required, and the generated HTTPS host serves both the web interface and the `/api/v1` API. The default memory limit is `512Mi` because the Go process allocates a cold-start burst above the steady-state footprint.
 
@@ -22,7 +22,7 @@ The template seeds an administrator from the `admin_email` and `admin_password` 
 
 ## Dependencies for Safebucket Hosting
 
-The template supplies the Safebucket application, the private object storage bucket, the persistent data volume, the Service, the Ingress, and the App entry. The PostgreSQL path also supplies the KubeBlocks Cluster, its RBAC resources, the database bootstrap Job, and the credential wiring. You provide a Sealos namespace with enough quota for one application Pod, one 1Gi volume, and, when selected, one PostgreSQL Pod with a 1Gi volume.
+The template supplies the Safebucket application, the private object storage bucket, the persistent data volume, the Service, the Ingress, and the App entry. The PostgreSQL path also supplies the KubeBlocks Cluster, the database bootstrap Job, and the credential wiring. You provide a Sealos namespace with enough quota for one application Pod, one 1Gi volume, and, when selected, one PostgreSQL Pod with a 1Gi volume.
 
 The browser must reach the Sealos object storage API at `https://objectstorageapi.<region>.sealos.run` so presigned uploads and downloads can complete. The application Pod uses the in-cluster S3 endpoint `object-storage.objectstorage-system.svc.cluster.local`. Restricting either path leaves login and metadata pages available while file transfers fail.
 
@@ -54,7 +54,6 @@ Local authentication is enabled by default. OIDC and LDAP providers are supporte
 - **Object storage credentials**: the application reads the bucket name from `object-storage-key-<service-account>-<app-name>-private` and the access key, secret key, and external endpoint from the `object-storage-key` Secret.
 - **Application data volume**: one 1Gi ReadWriteOnce volume mounted at `/app/data`. It stores `safebucket.db` in SQLite mode and stores notification and activity files in both modes.
 - **Optional PostgreSQL Cluster**: a KubeBlocks `postgresql` Cluster on `postgresql-16.4.0` with one replica, a 1Gi ReadWriteOnce data volume, and the `Noop` switch policy.
-- **PostgreSQL RBAC**: a dedicated ServiceAccount, Role, and RoleBinding for the KubeBlocks provider.
 - **`pg-init` Job**: waits for PostgreSQL, connects with the generated credential Secret, and creates the `safebucket` database when it is absent.
 - **`wait-for-postgres` init container**: runs `postgres:16.4-alpine`, waits for `SELECT 1` against the `safebucket` database, and gates the application container.
 - **Service**: a ClusterIP Service maps port `80` to the named `http` container port `8080`.

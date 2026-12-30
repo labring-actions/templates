@@ -40,7 +40,7 @@ By default, `GOOGLE_CLIENT_ID` is left empty so HLBuilder starts directly in loc
 **Architecture Components:**
 
 - **Template CR (`Template/homelab-builder`)**: Declares metadata, icon, screenshot, README URLs, `tool` and `dev-ops` categories, generated `app_name`, `app_host`, and `jwt_secret`, and optional `google_client_id` input.
-- **PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed KubeBlocks `postgresql-16.4.0` single-replica cluster with `ServiceAccount`, `Role`, `RoleBinding`, `50m / 51Mi` requests, `500m / 512Mi` limits, and a `1Gi` ReadWriteOnce PVC on `openebs-backup`.
+- **PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed KubeBlocks `postgresql-16.4.0` single-replica cluster with KubeBlocks-managed pod RBAC, `50m / 51Mi` requests, `500m / 512Mi` limits, and a `1Gi` ReadWriteOnce PVC on `openebs-backup`.
 - **Database Init Job (`${{ defaults.app_name }}-pg-init`)**: One-shot `postgres:16.4-alpine` Job that waits for PostgreSQL readiness, idempotently creates the `homelab_builder` database, and enables the `pgcrypto` extension.
 - **Frontend ConfigMap (`${{ defaults.app_name }}`)**: Supplies `/etc/nginx/conf.d/default.conf` (key `vn-etcvn-nginxvn-confvn-dvn-defaultvn-conf`) routing `/api/`, `/api/assistant/` (SSE), `/mcp`, `/auth/`, and `/health` to the backend Service FQDN.
 - **IPAM Deployment & Service (`${{ defaults.app_name }}-ipam`)**: Runs `ghcr.io/butterski/homelab-builder-ipam:sha-a713097` on port `8081` with `/health` probes.

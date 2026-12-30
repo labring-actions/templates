@@ -50,7 +50,7 @@ OpenPencil 是一个开源、自托管的协作式矢量设计工作台，提供
 
 - **Template CR（`Template/open-pencil`）**：声明 `OpenPencil` 标题、官网与 GitHub 仓库、SVG 图标、网站截图、中英文 README 链接、`tool` 与 `frontend` 分类、生成的 `app_name` 与 `app_host` 默认值、生成的 64 字符 `better_auth_secret`，以及必填 SMTP 输入。该 CR 部署在 Sealos 应用命名空间，并拥有全部生成的运行时资源。
 - **私有 ObjectStorageBucket（`${{ defaults.app_name }}`）**：一个 `spec.policy: private` 的 `objectstorage.sealos.io/v1` 存储桶，带有应用名称标签。它保存文档上传、修订 `.fig` 载荷、图片和协作快照。该存储桶是必需组件，因为本模板配置了 OpenPencil 对象存储后端，并且未挂载应用 PVC。
-- **PostgreSQL Cluster 与 RBAC（`${{ defaults.app_name }}-pg`）**：一个 KubeBlocks `Cluster`，使用 `clusterDefinitionRef: postgresql` 和 `clusterVersionRef: postgresql-16.4.0`，包含一个 `postgresql` 组件副本，设置 `terminationPolicy: Delete`、`disableExporter: true`、`running` 日志、`switchPolicy.type: Noop` 和优先 Pod 反亲和。模板创建 KubeBlocks 所需的 `ServiceAccount`、`Role` 和 `RoleBinding`。
+- **PostgreSQL Cluster（`${{ defaults.app_name }}-pg`）**：一个 KubeBlocks `Cluster`，使用 `clusterDefinitionRef: postgresql` 和 `clusterVersionRef: postgresql-16.4.0`，包含一个 `postgresql` 组件副本，设置 `terminationPolicy: Delete`、`disableExporter: true`、`running` 日志、`switchPolicy.type: Noop` 和优先 Pod 反亲和。KubeBlocks 自动管理最小权限的数据库 Pod RBAC（绑定 `kubeblocks-cluster-pod-role` 的 `kb-<cluster>`），并在删除集群时自动清理。
 - **PostgreSQL 数据卷（`data`）**：Cluster 的 `volumeClaimTemplates` 在 `openebs-backup` 上请求 `1Gi` ReadWriteOnce，并生成 PVC `data-<app_name>-pg-postgresql-0`。该卷保存 OpenPencil 账户、会话、工作区、成员关系、邀请、文档元数据、修订历史、访问 Token 和事务性邮件 outbox。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：一个加固的 `batch/v1` Job，运行固定的 PostgreSQL `16.4` Alpine 镜像。它等待 KubeBlocks 连接 Secret，轮询 `pg_isready` 最长 600 秒，在 `openpencil` 数据库不存在时创建它并验证其存在。容器以 UID/GID `70` 运行，移除全部 capabilities，禁用 Token 自动挂载，并允许最多八次重试。
 - **配置 ConfigMap（`${{ defaults.app_name }}`）**：保存两个只读键：`render-config.mjs` 验证 SMTP 与端点输入并写入权限为 `0600` 的 `/tmp/openpencil-cloud.toml`；`start.sh` 运行渲染脚本，然后启动 `node server.mjs`。两个文件通过各自的只读 subPath 挂载到 `/opt/openpencil/`。
@@ -61,7 +61,7 @@ OpenPencil 是一个开源、自托管的协作式矢量设计工作台，提供
 - **根路径 HTTP/HTTPS Ingress（`${{ defaults.app_name }}`）**：使用平台证书 Secret 发布 `https://<app_host>.<SEALOS_CLOUD_DOMAIN>`，强制 TLS 跳转，使用 HTTP 后端协议，接受最大 `32m` 的 API 请求体，配置 64k 客户端请求头与代理缓冲区，使用 300 秒代理超时，并为常见静态资源类型设置 30 天缓存。
 - **协作 WebSocket Ingress（`${{ defaults.app_name }}-ws`）**：为同一主机名发布 `Prefix` 路径 `/api/collaboration/relay`，使用 WebSocket 后端协议、禁用缓冲、HTTP/1.1 升级请求头以及 3600 秒读写超时。它承载实时光标、在线状态、文档同步和协作房间流量。
 - **Sealos App 入口（`${{ defaults.app_name }}`）**：名为 `OpenPencil` 的 `link` App，设置 `displayType: normal` 与生成的 HTTPS 地址，为自托管服务提供 Launchpad、Desktop 和 Canvas 入口。
-- **运行时资源清单**：一个 Template CR 加 12 个运行时资源：一个私有 `ObjectStorageBucket`、一个 KubeBlocks `Cluster`、PostgreSQL RBAC、一个 `pg-init` Job、一个 ConfigMap、一个包含一个初始化容器和一个主容器的 Deployment、一个 Service、两个 Ingress 资源以及一个 App 入口。模板不创建应用 PVC、Redis、消息队列或重复数据库。
+- **运行时资源清单**：一个 Template CR 加 9 个运行时资源：一个私有 `ObjectStorageBucket`、一个 KubeBlocks `Cluster`、一个 `pg-init` Job、一个 ConfigMap、一个包含一个初始化容器和一个主容器的 Deployment、一个 Service、两个 Ingress 资源以及一个 App 入口。模板不创建应用 PVC、Redis、消息队列或重复数据库。
 
 **配置：**
 

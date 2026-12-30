@@ -8,7 +8,7 @@ Safebucket 是开源文件分享平台，浏览器通过预签名 URL 直接与 
 
 Safebucket 把 Go API、React Web 界面、后台任务和可插拔存储整合在一个应用容器中。桶元数据、用户、成员关系、分享链接、文件版本、评论和审计记录保存在 SQLite 或 PostgreSQL 中。文件字节保存在私有 S3 兼容桶中，浏览器通过限时预签名 URL 完成传输。
 
-本模板创建 1 个 Safebucket StatefulSet、1 个私有 `ObjectStorageBucket`、1 个 1Gi 数据卷、1 个 ClusterIP Service、1 个根 HTTPS Ingress 和 1 个 Sealos App 入口。默认 SQLite 路径把数据库保存到 `/app/data/safebucket.db`。设置 `enable_postgres=true` 后会增加 1 个 KubeBlocks PostgreSQL 16.4 Cluster、RBAC 资源、数据库创建 Job、`wait-for-postgres` 初始化容器，并从生成的凭据 Secret 注入数据库连接。
+本模板创建 1 个 Safebucket StatefulSet、1 个私有 `ObjectStorageBucket`、1 个 1Gi 数据卷、1 个 ClusterIP Service、1 个根 HTTPS Ingress 和 1 个 Sealos App 入口。默认 SQLite 路径把数据库保存到 `/app/data/safebucket.db`。设置 `enable_postgres=true` 后会增加 1 个 KubeBlocks PostgreSQL 16.4 Cluster、数据库创建 Job、`wait-for-postgres` 初始化容器，并从生成的凭据 Secret 注入数据库连接。
 
 模板在每次启动时用 `admin_email` 和 `admin_password` 输入预置管理员。本地邮箱密码认证默认开启，邮箱验证关闭，生成的 HTTPS 域名同时提供 Web 界面和 `/api/v1` API。默认内存限制为 `512Mi`，因为 Go 进程在冷启动阶段会分配高于稳态占用的内存峰值。
 
@@ -22,7 +22,7 @@ Safebucket 把 Go API、React Web 界面、后台任务和可插拔存储整合�
 
 ## Safebucket 托管依赖
 
-模板提供 Safebucket 应用、私有对象存储桶、持久化数据卷、Service、Ingress 和 App 入口。PostgreSQL 路径还提供 KubeBlocks Cluster、对应 RBAC 资源、数据库初始化 Job 和凭据注入。你需要在 Sealos 中准备一个命名空间，配额至少覆盖 1 个应用 Pod、1 个 1Gi 卷，以及选用 PostgreSQL 时 1 个 PostgreSQL Pod 和 1 个 1Gi 卷。
+模板提供 Safebucket 应用、私有对象存储桶、持久化数据卷、Service、Ingress 和 App 入口。PostgreSQL 路径还提供 KubeBlocks Cluster、数据库初始化 Job 和凭据注入。你需要在 Sealos 中准备一个命名空间，配额至少覆盖 1 个应用 Pod、1 个 1Gi 卷，以及选用 PostgreSQL 时 1 个 PostgreSQL Pod 和 1 个 1Gi 卷。
 
 浏览器需要访问 Sealos 对象存储 API 域名 `https://objectstorageapi.<region>.<Sealos 域名>`，预签名上传和下载才能完成。应用 Pod 使用集群内 S3 端点 `object-storage.objectstorage-system.svc.cluster.local`。任一链路被网络策略阻断时，登录和元数据页面仍可使用，文件传输会失败。
 
@@ -54,7 +54,6 @@ Safebucket 把 Go API、React Web 界面、后台任务和可插拔存储整合�
 - **对象存储凭据**：应用从 `object-storage-key-<service-account>-<app-name>-private` 读取桶名，从 `object-storage-key` Secret 读取 access key、secret key 和外部端点。
 - **应用数据卷**：1 个 1Gi ReadWriteOnce 卷挂载到 `/app/data`。SQLite 模式保存 `safebucket.db`，两种模式都保存通知和活动文件。
 - **可选 PostgreSQL Cluster**：KubeBlocks `postgresql` Cluster，版本 `postgresql-16.4.0`，1 个副本、1Gi ReadWriteOnce 数据卷和 `Noop` 切换策略。
-- **PostgreSQL RBAC**：为 KubeBlocks provider 配置独立 ServiceAccount、Role 和 RoleBinding。
 - **`pg-init` Job**：等待 PostgreSQL 就绪，使用生成的凭据 Secret 连接数据库，并在 `safebucket` 数据库不存在时创建它。
 - **`wait-for-postgres` 初始化容器**：使用 `postgres:16.4-alpine`，等待针对 `safebucket` 数据库的 `SELECT 1` 成功后再启动应用容器。
 - **Service**：ClusterIP Service 把 `80` 端口映射到名为 `http` 的 `8080` 容器端口。

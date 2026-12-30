@@ -38,7 +38,7 @@ Live Sealos validation confirmed that `doory-pg` reached `Running`, the Stateful
 **Architecture Components:**
 
 - **Template CR (`Template/doory`)**: Declares metadata, icon, screenshot, README URLs, `tool` and `frontend` categories, generated `app_name` and `app_host`, and an auto-generated 64-character `django_secret_key`.
-- **PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Single-replica KubeBlocks PostgreSQL `16.4.0` cluster with `1Gi` ReadWriteOnce storage on `openebs-backup` and accompanying ServiceAccount, Role, and RoleBinding.
+- **PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Single-replica KubeBlocks PostgreSQL `16.4.0` cluster with `1Gi` ReadWriteOnce storage on `openebs-backup` and KubeBlocks-managed pod RBAC.
 - **Database Init Job (`${{ defaults.app_name }}-pg-init`)**: Uses pinned `docker.io/library/postgres:16.4-alpine@sha256:5660c2cbfea50c7a9127d17dc4e48543eedd3d7a41a595a2dfa572471e37e64c` to wait for PostgreSQL readiness via `pg_isready` and idempotently create the `doory` database.
 - **StatefulSet (`${{ defaults.app_name }}`)**: Single-replica workload running `ghcr.io/shaongitbd/doory:0.4.1@sha256:71d6d25b841734751f1e25c3d94095e56fc69a5cce72fa20feaa2e3ad0bd57a1`, with a `wait-for-pg` init container that polls the `doory` database before startup.
 - **Persistent Claims (`vn-appvn-media`, `vn-appvn-exports`)**: Two `1Gi` ReadWriteOnce volumes mounted at `/app/media` and `/app/exports`. Shared memory (`/dev/shm`) uses the container runtime's default writable `tmpfs` so `gunicorn`'s `--worker-tmp-dir /dev/shm` runs cleanly as the non-root `doory` user.

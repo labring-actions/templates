@@ -51,7 +51,6 @@ Live Sealos validation on 2026-12-19 exercised both storage branches. The first 
 
 - **Template CR (`Template/agentes-chat`)**: Defines the `agentes.chat` title, official website, GitHub repository, bilingual descriptions, icon, website screenshot, README links, `tool` and `ai` categories, generated `app_name`, `app_host`, and `agentes_secret`, and the boolean `enable_s3_storage` input.
 - **Conditional storage resources**: With `enable_s3_storage=true`, the template creates a private `ObjectStorageBucket` named after the generated application. With `enable_s3_storage=false`, it creates a ConfigMap named `<app>-local-storage` with `storage-mode=local-filesystem` and `files-dir=/data/files`.
-- **PostgreSQL RBAC**: Creates a ServiceAccount, Role, and RoleBinding named `<app>-pg` for the KubeBlocks database controller.
 - **KubeBlocks `Configuration` (`<app>-pg-postgresql`)**: References the `<app>-pg` Cluster and sets PostgreSQL configuration before the Cluster starts. It tunes `effective_cache_size=64MB`, `jit=false`, `maintenance_work_mem=8MB`, `max_connections=32`, `shared_buffers=16MB`, `temp_buffers=1MB`, and `work_mem=1MB`.
 - **KubeBlocks `Cluster` (`<app>-pg`)**: Runs PostgreSQL `16.4.0` with one replica, preferred pod anti-affinity, embedded pgvector (`KB_EMBEDDED_PGVECTOR=on`), a `1Gi` ReadWriteOnce `data` volume on `openebs-backup`, and termination policy `Delete`. The operator creates the PostgreSQL Pod with database and management sidecars.
 - **Database initialization Job (`<app>-pg-init`)**: Uses `postgres:16.4-alpine` to wait for PostgreSQL, create the `agentes` database when missing, enable the `vector` extension, and verify the extension exists. The Job allows `1800` seconds, retries up to `10`, and keeps completed metadata for `300` seconds.
@@ -62,7 +61,7 @@ Live Sealos validation on 2026-12-19 exercised both storage branches. The first 
 - **Application Service (`<app>`)**: A ClusterIP Service exposes `80/tcp` as named port `http` and forwards to container port `3000/tcp`.
 - **Root Ingress (`<app>`)**: Publishes `https://<app_host>.<Sealos domain>` with the managed wildcard certificate, HTTP-to-HTTPS redirect, a `32m` body limit, 64k request and proxy buffers, HTTP/1.1 backend proxying, buffering disabled for realtime streams, 300-second read and send timeouts, and a 30-day cache rule for JS, CSS, GIF, JPEG, and PNG responses.
 - **Sealos App entry (`<app>`)**: A `link` App named `agentes.chat` opens the generated HTTPS address from Launchpad, Sealos Desktop, and Canvas.
-- **Runtime inventory**: One Template CR, one conditional ObjectStorageBucket or ConfigMap, one database ServiceAccount/Role/RoleBinding set, one KubeBlocks Configuration, one PostgreSQL Cluster with a `1Gi` claim, one pg-init Job, one StatefulSet with an init container and main container, an optional `1Gi` local files claim, one ClusterIP Service, one TLS Ingress, and one App entry.
+- **Runtime inventory**: One Template CR, one conditional ObjectStorageBucket or ConfigMap, one KubeBlocks Configuration, one PostgreSQL Cluster with a `1Gi` claim, one pg-init Job, one StatefulSet with an init container and main container, an optional `1Gi` local files claim, one ClusterIP Service, one TLS Ingress, and one App entry.
 
 **Configuration:**
 

@@ -51,7 +51,6 @@ agentes.chat 是开源、可自托管的 Slack 替代方案，让团队和 AI �
 
 - **Template CR（`Template/agentes-chat`）**：定义 `agentes.chat` 标题、官网、GitHub 仓库、双语描述、图标、官网截图、README 链接、`tool` 与 `ai` 分类、生成的 `app_name`、`app_host`、`agentes_secret`，以及布尔输入 `enable_s3_storage`。
 - **条件存储资源**：`enable_s3_storage=true` 时创建以生成应用名命名的私有 `ObjectStorageBucket`；`enable_s3_storage=false` 时创建名为 `<app>-local-storage` 的 ConfigMap，设置 `storage-mode=local-filesystem` 与 `files-dir=/data/files`。
-- **PostgreSQL RBAC**：为 KubeBlocks 数据库控制器创建名为 `<app>-pg` 的 ServiceAccount、Role 与 RoleBinding。
 - **KubeBlocks `Configuration`（`<app>-pg-postgresql`）**：引用 `<app>-pg` Cluster，并在 Cluster 启动前设置 PostgreSQL 配置。它配置 `effective_cache_size=64MB`、`jit=false`、`maintenance_work_mem=8MB`、`max_connections=32`、`shared_buffers=16MB`、`temp_buffers=1MB` 与 `work_mem=1MB`。
 - **KubeBlocks `Cluster`（`<app>-pg`）**：以单副本运行 PostgreSQL `16.4.0`，启用首选 Pod 反亲和、内置 pgvector（`KB_EMBEDDED_PGVECTOR=on`），在 `openebs-backup` 上使用 `1Gi` ReadWriteOnce `data` 卷，终止策略为 `Delete`。控制器会创建包含数据库与管理边车的 PostgreSQL Pod。
 - **数据库初始化 Job（`<app>-pg-init`）**：使用 `postgres:16.4-alpine` 等待 PostgreSQL，创建缺失的 `agentes` 数据库，启用 `vector` 扩展并校验其存在。Job 最长允许 `1800` 秒，最多重试 `10` 次，完成后保留元数据 `300` 秒。
@@ -62,7 +61,7 @@ agentes.chat 是开源、可自托管的 Slack 替代方案，让团队和 AI �
 - **应用 Service（`<app>`）**：ClusterIP Service 将 `80/tcp` 命名端口 `http` 转发到容器端口 `3000/tcp`。
 - **根路径 Ingress（`<app>`）**：使用托管通配符证书发布 `https://<app_host>.<Sealos 域名>`，启用 HTTP 到 HTTPS 重定向、`32m` 请求体上限、64k 请求与代理缓冲区、HTTP/1.1 后端代理、为实时流关闭代理缓冲、300 秒读写超时，并对 JS、CSS、GIF、JPEG 和 PNG 响应应用 30 天缓存规则。
 - **Sealos App 入口（`<app>`）**：名为 `agentes.chat` 的 `link` App 从 Launchpad、Sealos Desktop 与 Canvas 打开生成的 HTTPS 地址。
-- **运行时清单**：一个 Template CR、一个条件 ObjectStorageBucket 或 ConfigMap、一组数据库 ServiceAccount/Role/RoleBinding、一个 KubeBlocks Configuration、一个带 `1Gi` 卷的 PostgreSQL Cluster、一个 pg-init Job、一个包含初始化容器与主容器的 StatefulSet、一个可选 `1Gi` 本地文件卷、一个 ClusterIP Service、一个 TLS Ingress 与一个 App 入口。
+- **运行时清单**：一个 Template CR、一个条件 ObjectStorageBucket 或 ConfigMap、一个 KubeBlocks Configuration、一个带 `1Gi` 卷的 PostgreSQL Cluster、一个 pg-init Job、一个包含初始化容器与主容器的 StatefulSet、一个可选 `1Gi` 本地文件卷、一个 ClusterIP Service、一个 TLS Ingress 与一个 App 入口。
 
 **配置：**
 

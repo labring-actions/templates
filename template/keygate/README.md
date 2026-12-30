@@ -49,7 +49,6 @@ The template delivers login codes through email when SMTP is configured. With SM
 - **`pg-init` Job**: waits for PostgreSQL readiness and creates the `keygate` database when absent.
 - **PostgreSQL Cluster**: a KubeBlocks `postgresql` Cluster on `postgresql-16.4.0` with one replica, a 1Gi data volume, the `Noop` switch policy, and exporter disabled.
 - **PostgreSQL credentials**: the `<app-name>-pg-conn-credential` Secret supplies `host`, `port`, `username`, and `password` to the Job, the init container, and the Keygate container.
-- **PostgreSQL RBAC**: a dedicated ServiceAccount, Role, and RoleBinding for the KubeBlocks PostgreSQL provider.
 - **`keygate-storage` ConfigMap**: carries `STORAGE_BACKEND=s3` when object storage is enabled and `STORAGE_BACKEND=disabled` otherwise; the Deployment reads it through `envFrom`.
 - **Optional `ObjectStorageBucket`**: a private bucket named `<app-name>-private`, created when `enable_s3_storage` is `true`.
 - **Object storage credentials**: the bucket-scoped Secret supplies the bucket name, while the shared `object-storage-key` Secret supplies the access key, secret key, and external endpoint.

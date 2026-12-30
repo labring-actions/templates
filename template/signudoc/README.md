@@ -22,7 +22,7 @@ The template also exposes optional SMTP and Resend inputs. When both are left em
 
 ## Dependencies for SignuDoc Hosting
 
-This template provisions the digest-pinned SignuDoc container, one StatefulSet, the application Service, a TLS Ingress, a Sealos App link, KubeBlocks PostgreSQL 16.4 with dedicated ServiceAccount/RBAC resources, a `pg-init` Job, `wait-for-database` and `migrate` init containers, a 1Gi application volume at `/data`, and a 1Gi PostgreSQL volume. Both volumes use the `openebs-backup` storage class.
+This template provisions the digest-pinned SignuDoc container, one StatefulSet, the application Service, a TLS Ingress, a Sealos App link, KubeBlocks PostgreSQL 16.4 (with KubeBlocks-managed pod RBAC), a `pg-init` Job, `wait-for-database` and `migrate` init containers, a 1Gi application volume at `/data`, and a 1Gi PostgreSQL volume. Both volumes use the `openebs-backup` storage class.
 
 Public HTTPS is supplied by the Sealos Ingress at `https://<app-host>.<Sealos domain>`. PostgreSQL is both the required application database and metadata store. File storage uses the attached `/data` volume; no external object-storage bucket is part of this template. Uploads are limited to PDF files up to 20 MB and 1,000 pages, and the Ingress accepts request bodies up to 32 MB.
 
@@ -45,7 +45,7 @@ Email delivery is optional at deployment time and requires an external provider.
 - **SignuDoc StatefulSet (`${{ defaults.app_name }}`)**: one replica with `revisionHistoryLimit: 1`, `serviceName: ${{ defaults.app_name }}`, and Launchpad replica bounds set to `1`. The main container listens on `3000/tcp` and runs as UID/GID `1000` with `fsGroup: 1000`, `RuntimeDefault` seccomp, privilege escalation disabled, all Linux capabilities dropped, and the ServiceAccount token unmounted.
 - **`wait-for-database` init container**: runs the official PostgreSQL 16.4 Alpine image as UID/GID `70`, reads the generated KubeBlocks credential Secret, and polls database `signudoc` with `psql` for up to 180 attempts before starting the migration container.
 - **`migrate` init container**: runs `node db/migrate.mjs` from the pinned SignuDoc image against `DATABASE_URL`, applying all bundled migrations idempotently before the application container starts.
-- **KubeBlocks PostgreSQL 16.4 cluster (`${{ defaults.app_name }}-pg`)**: one `postgresql` component with a 1Gi ReadWriteOnce data volume on `openebs-backup`, exporter disabled, running logs enabled, and connection values stored in the generated `${{ defaults.app_name }}-pg-conn-credential` Secret. Dedicated ServiceAccount, Role, and RoleBinding resources support KubeBlocks management.
+- **KubeBlocks PostgreSQL 16.4 cluster (`${{ defaults.app_name }}-pg`)**: one `postgresql` component with a 1Gi ReadWriteOnce data volume on `openebs-backup`, exporter disabled, running logs enabled, and connection values stored in the generated `${{ defaults.app_name }}-pg-conn-credential` Secret. KubeBlocks automatically manages least-privilege database pod RBAC (`kb-<cluster>` bound to `kubeblocks-cluster-pod-role`) and cleans it up with the cluster.
 - **`pg-init` Job (`${{ defaults.app_name }}-pg-init`)**: waits for PostgreSQL readiness, creates database `signudoc` when absent, verifies a connection to it, allows up to 10 retries, and removes the completed Job object after 600 seconds.
 - **Document volume (`vn-data-<app-name>-0`)**: a 1Gi ReadWriteOnce claim created by the `vn-data` volumeClaimTemplate on `openebs-backup` and mounted at `/data`. SignuDoc stores uploaded and generated files under paths such as `/data/users/<user-id>/envelopes/...` and `/data/users/<user-id>/templates/...`.
 - **Application Service (`${{ defaults.app_name }}`)**: a ClusterIP Service exposing port `80/tcp` and forwarding traffic to the SignuDoc container's `http` port (`3000/tcp`).
@@ -94,7 +94,7 @@ Live Sealos validation established the minimum passing resource tiers. A `128Mi`
 
 ## Why Deploy SignuDoc on Sealos?
 
-- **One-click complete stack**: create the SignuDoc StatefulSet, Service, TLS Ingress, persistent document volume, KubeBlocks PostgreSQL cluster, RBAC resources, database-init Job, and migration containers from one template.
+- **One-click complete stack**: create the SignuDoc StatefulSet, Service, TLS Ingress, persistent document volume, KubeBlocks PostgreSQL cluster, database-init Job, and migration containers from one template.
 - **Managed public HTTPS**: receive a Sealos domain and TLS certificate with body-size, header-buffer, timeout, and static-cache settings prepared for PDF signing workflows.
 - **Persistent documents and metadata**: keep uploaded PDFs on the attached `/data` volume and users, envelopes, signatures, templates, and audit records in KubeBlocks PostgreSQL across Pod replacement.
 - **Kubernetes-native operations**: inspect the StatefulSet, Pod, PVCs, Service, Ingress, Job, and KubeBlocks cluster from Sealos Canvas.

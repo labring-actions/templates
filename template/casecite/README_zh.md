@@ -33,8 +33,8 @@ CaseCite 在单个镜像中封装了 nginx 前端与 FastAPI/Uvicorn 后端，�
 **架构组件：**
 
 - **StatefulSet（`${{ defaults.app_name }}`）**：单副本一体化 CaseCite 容器（nginx 监听 `80` 端口并将 `/api/*` 反向代理至以 `appuser` 运行的 Uvicorn `127.0.0.1:8000`），内置 `wait-for-pg` 初始化容器等待 `casecite_app` 可连通后启动。
-- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 单副本数据库，配套 RBAC（`ServiceAccount`、`Role`、`RoleBinding`）与 `openebs-backup` 上的 `1Gi` `ReadWriteOnce` 数据卷。
-- **KubeBlocks Redis 集群（`${{ defaults.app_name }}-redis`）**：托管 `redis-7.2.7` 复制集群（`redis` + `redis-sentinel`，实测 `maxmemory-policy: noeviction`，保障令牌吊销与锁定计数可靠性），配套 RBAC 与 `1Gi` `ReadWriteOnce` 数据卷。
+- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 单副本数据库，由 KubeBlocks 自动管理最小权限 Pod RBAC，并使用 `openebs-backup` 上的 `1Gi` `ReadWriteOnce` 数据卷。
+- **KubeBlocks Redis 集群（`${{ defaults.app_name }}-redis`）**：托管 `redis-7.2.7` 复制集群（`redis` + `redis-sentinel`，实测 `maxmemory-policy: noeviction`，保障令牌吊销与锁定计数可靠性），由 KubeBlocks 自动管理 Pod RBAC，并使用 `1Gi` `ReadWriteOnce` 数据卷。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：使用 `postgres:16.4-alpine` 幂等创建 `casecite` 数据库以及拥有该库和 `public` schema 的非超级用户角色 `casecite_app`（`NOSUPERUSER NOBYPASSRLS`）。
 - **持久化存储卷（`vn-appvn-data`）**：挂载于 `/app/data` 的 `1Gi` `ReadWriteOnce` PVC，保存加密上传文件、嵌入式 ChromaDB 向量库、审计日志与用户配置。
 - **Service（`${{ defaults.app_name }}`）**：`ClusterIP` 服务，将端口 `80` 转发至容器端口 `http`（`80`）。

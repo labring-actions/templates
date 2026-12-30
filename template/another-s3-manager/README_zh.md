@@ -57,8 +57,8 @@ Another S3 Manager 是一款轻量级自托管 Web 文件管理器，用于浏�
 - **应用 Service（`${{ defaults.app_name }}`）**：ClusterIP Service 暴露 `80/tcp`，并将流量转发到容器 `8080` 端口的命名端口 `http`。
 - **根路径 Ingress（`${{ defaults.app_name }}`）**：使用托管 TLS 证书发布 `https://<app-host>.<Sealos 域名>`，启用 HTTPS 重定向、`32m` 请求体上限、64k 请求头和代理缓冲区、300 秒读写超时，以及脚本、样式和图片的 30 天缓存。
 - **Sealos App 入口（`${{ defaults.app_name }}`）**：在 Launchpad、Sealos Desktop 和 Canvas 应用卡片中提供生成的 HTTPS 地址与 `logo.svg`。
-- **可选的 KubeBlocks PostgreSQL 资源**：启用 `enable_postgresql=true` 时，模板还会生成 ServiceAccount、Role、RoleBinding 和名为 `${{ defaults.app_name }}-pg` 的单副本 PostgreSQL `16.4.0` `Cluster`。`pg-init` Job 会等待 PostgreSQL，检查 `asm` 数据库是否存在，并以幂等方式创建数据库后再启动应用。主容器通过 KubeBlocks 凭据 Secret 注入 `DATABASE_URL`。
-- **运行时资源清单**：默认 SQLite 分支创建 1 个 StatefulSet、1 个 Pod、1 个 `1Gi` PVC、1 个初始化容器、1 个 Service、1 个 Ingress 和 1 个 App 入口。启用 `enable_postgresql=true` 后，会额外创建 1 个带 `1Gi` 卷的 KubeBlocks Cluster、1 个 Job、1 个 ServiceAccount、1 个 Role、1 个 RoleBinding 和 `wait-for-postgresql` 初始化容器。模板不创建 ObjectStorageBucket、MinIO 服务、Redis、缓存或自定义 Secret。
+- **可选的 KubeBlocks PostgreSQL 资源**：启用 `enable_postgresql=true` 时，模板还会生成名为 `${{ defaults.app_name }}-pg` 的单副本 PostgreSQL `16.4.0` `Cluster`（数据库 Pod 的最小权限 RBAC 由 KubeBlocks 自动管理并随集群删除清理）。`pg-init` Job 会等待 PostgreSQL，检查 `asm` 数据库是否存在，并以幂等方式创建数据库后再启动应用。主容器通过 KubeBlocks 凭据 Secret 注入 `DATABASE_URL`。
+- **运行时资源清单**：默认 SQLite 分支创建 1 个 StatefulSet、1 个 Pod、1 个 `1Gi` PVC、1 个初始化容器、1 个 Service、1 个 Ingress 和 1 个 App 入口。启用 `enable_postgresql=true` 后，会额外创建 1 个带 `1Gi` 卷的 KubeBlocks Cluster、1 个 Job 和 `wait-for-postgresql` 初始化容器。模板不创建 ObjectStorageBucket、MinIO 服务、Redis、缓存或自定义 Secret。
 
 **配置：**
 

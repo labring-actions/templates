@@ -25,7 +25,7 @@ Windshift supports boards, backlogs, iterations, roadmaps, dashboards, custom wo
 
 The template creates a Windshift StatefulSet, a `prepare-data` init container, a 1Gi persistent volume, a ClusterIP Service, an HTTPS Ingress, and a Sealos App entry. The default deployment needs no external database, cache, or object storage bucket.
 
-The `enable_postgresql` option creates a KubeBlocks PostgreSQL 16.4 cluster, a database initialization Job, a `wait-for-postgres` init container, and the required ServiceAccount and role bindings. The `enable_s3_storage` option creates a private Sealos `ObjectStorageBucket` and supplies the application with its endpoint and credentials. Both options are independent.
+The `enable_postgresql` option creates a KubeBlocks PostgreSQL 16.4 cluster, a database initialization Job, and a `wait-for-postgres` init container (KubeBlocks automatically manages least-privilege pod RBAC and cleans it up with the cluster). The `enable_s3_storage` option creates a private Sealos `ObjectStorageBucket` and supplies the application with its endpoint and credentials. Both options are independent.
 
 ### Deployment Dependencies
 

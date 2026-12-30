@@ -36,7 +36,7 @@ All dashboard routes, REST API endpoints, and the built-in MCP server (`/mcp`) a
 
 - **StatefulSet (`${{ defaults.app_name }}`)**: Single-replica Jesse `3.7.7` server running `jesse run` in `/home` on container port `9000`, serving the Nuxt dashboard, REST API, internal loopback LSP (`127.0.0.1:9001`), WebSocket endpoint (`/ws`), and MCP server (`/mcp`).
 - **Init Container (`prepare-jesse-project`)**: Uses `postgres:16.4-alpine` to wait for `jesse_db` readiness, seed `/home/strategies/ExampleStrategy` and `/home/storage/logs` if missing, and atomically write `/home/.env` (mode `0600`) from the KubeBlocks PostgreSQL Secret and `dashboard_password`.
-- **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` single-replica database with its RBAC (`ServiceAccount`, `Role`, `RoleBinding`) and `1Gi` `ReadWriteOnce` data claim on `openebs-backup`.
+- **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` single-replica database with KubeBlocks-managed pod RBAC and `1Gi` `ReadWriteOnce` data claim on `openebs-backup`.
 - **Database Init Job (`${{ defaults.app_name }}-pg-init`)**: Idempotently waits for PostgreSQL and creates the `jesse_db` database before the application starts.
 - **ConfigMap (`${{ defaults.app_name }}`)**: Stores the bootstrap shell script mounted at `/etc/jesse/bootstrap.sh` (`subPath: vn-etcvn-jessevn-bootstrapvn-sh`).
 - **Persistent Volume (`vn-home`)**: `1Gi` `ReadWriteOnce` PVC mounted at `/home` to store strategies, `.env`, `AGENTS.md`, `pyrightconfig.json`, auth secrets, and logs.

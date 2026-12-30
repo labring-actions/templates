@@ -32,7 +32,7 @@ This template provisions a KubeBlocks PostgreSQL `16.4.0` cluster, a `pg-init` J
 
 **Architecture Components:**
 
-- **PostgreSQL (`-pg`)**: KubeBlocks `postgresql-16.4.0` single-replica Cluster with a `1Gi` `openebs-backup` PVC, plus RBAC (`ServiceAccount`, `Role`, `RoleBinding`).
+- **PostgreSQL (`-pg`)**: KubeBlocks `postgresql-16.4.0` single-replica Cluster with a `1Gi` `openebs-backup` PVC and KubeBlocks-managed pod RBAC.
 - **Database init Job (`-pg-init`)**: Creates the `geolens` database, sets `pgaudit.log = 'none'` before installing `postgis 3.4.2`, installs `pg_trgm 1.6`, `vector 0.8.0`, and `unaccent 1.1`, and creates the `catalog` and `data` schemas.
 - **Migration Job (`-migrate`)**: Waits for `postgis` and `unaccent`, then runs `uv run --no-dev alembic upgrade heads` to reach revision `0113_users_case_insensitive_names` (61 `catalog.*` tables).
 - **API, Worker & TiTiler (`-api`)**: Single-replica StatefulSet co-locating the FastAPI API (`8000`), Procrastinate worker (`8001`), and TiTiler (`8002`) with a shared `1Gi` `ReadWriteOnce` `/app/staging` PVC (`fsGroup: 1001`, `fsGroupChangePolicy: OnRootMismatch`), gated on `catalog.alembic_version='0113_users_case_insensitive_names'`.

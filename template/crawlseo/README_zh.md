@@ -38,7 +38,7 @@ CrawlSEO 基于 Next.js、Prisma 迁移、NextAuth.js v5（Google OAuth）与 Po
 
 - **App Deployment（`${{ defaults.app_name }}`）**：单副本 CrawlSEO `0.4.0` Web 服务（端口 `3000`），探测 `GET /api/health`，前置 `wait-for-pg`。
 - **Worker Deployment（`${{ defaults.app_name }}-worker`）**：单副本后台任务进程（`node worker.cjs`，`WORKER_MODE=worker`），前置 `wait-for-migrations`。
-- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 单副本数据库，配套 RBAC 与 `openebs-backup` 上的 `1Gi` `ReadWriteOnce` 数据卷。
+- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 单副本数据库，由 KubeBlocks 自动管理最小权限 Pod RBAC，并使用 `openebs-backup` 上的 `1Gi` `ReadWriteOnce` 数据卷。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：使用 `postgres:16.4-alpine` 幂等创建 `crawlseo` 数据库。
 - **Service 与 Ingress（`${{ defaults.app_name }}`）**：`ClusterIP` 端口 `80` -> `3000`，自动托管 TLS 证书的 HTTPS Ingress，请求体上限 `32m`，超时 `300s`。
 - **App CR（`${{ defaults.app_name }}`）**：在 Sealos 工作台注册指向 `https://${{ defaults.app_host }}.${{ SEALOS_CLOUD_DOMAIN }}` 的应用卡片。

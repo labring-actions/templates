@@ -51,7 +51,6 @@ The SQLite branch suits personal and small-team installations with a single appl
 - **WebCalendar ConfigMap**: mounts the headless install script, the settings writer, an Apache rule that denies `/wizard/`, and a PHP configuration file with the `Asia/Shanghai` timezone and `128M` memory limit.
 - **Application data volume**: one 1Gi ReadWriteOnce claim mounted at `/data`; it stores the SQLite database at `/data/webcalendar.sqlite3` and the query cache at `/data/cache`.
 - **KubeBlocks MySQL Cluster**: created when `enable_mysql=true`; one `ac-mysql-8.0.30-1` MySQL component, one replica, database `webcalendar_php8`, a 1Gi data claim, and connection credentials in the `<app-name>-mysql-conn-credential` Secret.
-- **MySQL support resources**: a ServiceAccount, Role, and RoleBinding carry the `sealos-db-provider-cr` labels used by the Sealos database provider.
 - **Application Service**: a ClusterIP Service exposes WebCalendar port `80` to the Ingress and to internal clients.
 - **MySQL Services**: KubeBlocks exposes the writable MySQL endpoint on port `3306` and a headless Service with MySQL management and exporter ports.
 - **Root Ingress**: publishes `https://<app_host>.<Sealos domain>` with TLS, a `32m` request-body limit, 64k header and proxy buffers, 300-second upstream timeouts, and 30-day caching for static assets.

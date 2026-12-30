@@ -8,7 +8,7 @@ Pad 是自托管的项目与文档工作区，提供问题跟踪、灵活集合�
 
 Pad 将单个 Go 服务端与内嵌 SvelteKit 网页界面合并在一个二进制中，监听 `7777` 端口。团队可用它管理任务、想法、计划、文档、规范、剧本、自定义集合、wiki 链接、全文搜索、版本历史和实时协同编辑。同一二进制同时支撑网页界面、REST API、CLI 与智能体工作流，并在界面中提供基于角色的工作区权限和 API 令牌。
 
-本 Sealos 模板部署一个 StatefulSet、一个 1Gi ReadWriteOnce `/data` 卷、一个 ClusterIP Service、一个根路径 TLS Ingress、一个专用 WebSocket 与 SSE Ingress，以及一个 Sealos App 入口。默认数据库为 SQLite。将布尔输入 `enable_postgresql` 设为 `true` 后，模板会创建 KubeBlocks PostgreSQL 16.4.0 Cluster、对应 RBAC 资源、`pg-init` Job 和 `wait-for-postgresql` init 容器，附件仍保存在 `/data`。
+本 Sealos 模板部署一个 StatefulSet、一个 1Gi ReadWriteOnce `/data` 卷、一个 ClusterIP Service、一个根路径 TLS Ingress、一个专用 WebSocket 与 SSE Ingress，以及一个 Sealos App 入口。默认数据库为 SQLite。将布尔输入 `enable_postgresql` 设为 `true` 后，模板会创建 KubeBlocks PostgreSQL 16.4.0 Cluster、`pg-init` Job 和 `wait-for-postgresql` init 容器，附件仍保存在 `/data`。
 
 Pad 以单副本运行，因为协同编辑房间由 Pad 进程在内存中维护。模板将工作负载固定为一个副本，并让两种数据库模式都把附件字节保存在 `/data/attachments`。模板运行环境未部署 Redis、对象存储桶或邮件提供方。
 
@@ -22,7 +22,7 @@ Pad 以单副本运行，因为协同编辑房间由 Pad 进程在内存中维�
 
 ## Pad 托管依赖
 
-默认 SQLite 模式创建 1 个 StatefulSet、1 个 ClusterIP Service、2 个 TLS Ingress、1 个 Sealos App 入口和挂载到 `/data` 的 1Gi ReadWriteOnce 卷。可选 PostgreSQL 模式会额外创建 KubeBlocks RBAC 资源、1 个单副本 PostgreSQL `16.4.0` Cluster（含 1Gi `openebs-backup` 数据声明）、1 个 `pg-init` Job 和 1 个 `wait-for-postgresql` init 容器。两种数据库模式都使用同一 PostgreSQL 客户端镜像执行数据库就绪检查和建库任务。
+默认 SQLite 模式创建 1 个 StatefulSet、1 个 ClusterIP Service、2 个 TLS Ingress、1 个 Sealos App 入口和挂载到 `/data` 的 1Gi ReadWriteOnce 卷。可选 PostgreSQL 模式会额外创建 1 个单副本 PostgreSQL `16.4.0` Cluster（含 1Gi `openebs-backup` 数据声明）、1 个 `pg-init` Job 和 1 个 `wait-for-postgresql` init 容器。两种数据库模式都使用同一 PostgreSQL 客户端镜像执行数据库就绪检查和建库任务。
 
 Pad 通过生成的 HTTPS 主机名提供网页界面、API、协同编辑 WebSocket 端点和 SSE 事件流。当你配置 webhook 或外部服务等可选上游集成时，应用需要出站 HTTPS 访问。本模板运行环境未部署托管缓存、对象存储桶或 SMTP 服务。
 
@@ -48,7 +48,6 @@ Pad 通过生成的 HTTPS 主机名提供网页界面、API、协同编辑 WebSo
 - **`wait-for-postgresql` init 容器**：仅在 `enable_postgresql` 为 `true` 时创建。它使用 `public.ecr.aws/docker/library/postgres:16.4-alpine` 并以 UID/GID `70:70` 运行，从 `${{ defaults.app_name }}-pg-conn-credential` 读取 `host`、`port`、`username` 与 `password`，对 `pad` 数据库轮询 `SELECT 1` 最多 300 秒，随后退出并允许主容器启动。
 - **`pg-init` Job（`${{ defaults.app_name }}-pg-init`）**：仅在 `enable_postgresql` 为 `true` 时创建。它使用同一 PostgreSQL 客户端镜像和 KubeBlocks 凭据 Secret，最多等待 180 秒直至 PostgreSQL 就绪，检查 `pad` 数据库是否存在，并在缺失时通过 `createdb` 幂等创建。Job 配置 `backoffLimit: 5`、`activeDeadlineSeconds: 600`、`ttlSecondsAfterFinished: 300`，禁用 ServiceAccount 令牌，并以 UID/GID `70:70` 运行。
 - **KubeBlocks PostgreSQL Cluster（`${{ defaults.app_name }}-pg`）**：仅在 `enable_postgresql` 为 `true` 时创建，使用 API `apps.kubeblocks.io/v1alpha1`、集群定义 `postgresql`、版本 `postgresql-16.4.0`、1 个名为 `postgresql` 的组件、1 个副本、`switchPolicy.type: Noop`、关闭 exporter、启用 running 日志以及首选 Pod 反亲和。其 `data` 声明在 `openebs-backup` 上申请 1Gi ReadWriteOnce 存储。
-- **KubeBlocks RBAC 资源（`${{ defaults.app_name }}-pg`）**：条件创建的 ServiceAccount、Role 与 RoleBinding，供 Database Provider 资源使用。它们带有 Sealos 数据库发现所需的 `sealos-db-provider-cr` 和 `app.kubernetes.io/instance` 标签。
 - **应用 Service（`${{ defaults.app_name }}`）**：ClusterIP Service，将 `80/tcp` 转发到主容器的 `http` 端口 `7777/tcp`，并带有匹配的 `app` 与 `cloud.sealos.io/app-deploy-manager` 标签。
 - **根路径 Ingress（`${{ defaults.app_name }}`）**：通过 TLS 发布 `https://<app_host>.<Sealos 域名>`，启用 HTTP 到 HTTPS 重定向，将 `/` 路由到端口 `80` 的应用 Service，允许 `32m` 请求体，设置 64k 客户端与代理缓冲区及更大的请求头缓冲区，关闭响应缓冲，以 HTTP/1.1 代理配置 300 秒读写超时，并为常见脚本、样式和图片资源设置 30 天缓存。
 - **WebSocket 与 SSE Ingress（`${{ defaults.app_name }}-ws`）**：使用同一 TLS 主机名，将 `/api/v1/collab` 与 `/api/v1/events` 路由到应用 Service，设置 `backend-protocol: WS`，添加 WebSocket 升级请求头，关闭缓冲，并将读写超时延长到 3600 秒，以支持持续协同编辑和实时事件流。

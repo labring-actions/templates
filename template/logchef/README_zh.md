@@ -22,7 +22,7 @@ Logchef 保存应用元数据、用户、团队、设置与审计记录，日志
 
 ## Logchef 托管依赖
 
-本模板提供固定版本的 Logchef 镜像、Deployment、Service、Ingress、App 入口、管理员配置，以及 1Gi SQLite 卷或带配套 RBAC、数据库初始化 Job 与等待容器的 KubeBlocks PostgreSQL 16.4 集群。默认 SQLite 分支需要在 `openebs-backup` 存储类上创建一个 ReadWriteOnce 卷。PostgreSQL 分支需要 KubeBlocks PostgreSQL 16.4，并为 1Gi 数据库卷使用同一存储类。
+本模板提供固定版本的 Logchef 镜像、Deployment、Service、Ingress、App 入口、管理员配置，以及 1Gi SQLite 卷或带数据库初始化 Job 与等待容器的 KubeBlocks PostgreSQL 16.4 集群。默认 SQLite 分支需要在 `openebs-backup` 存储类上创建一个 ReadWriteOnce 卷。PostgreSQL 分支需要 KubeBlocks PostgreSQL 16.4，并为 1Gi 数据库卷使用同一存储类。
 
 公共 HTTPS 由 Sealos Ingress 通过 `https://<app-host>.<Sealos 域名>` 提供。Logchef 只查询你连接的日志后端：外部 ClickHouse、VictoriaLogs 或 Loki 端点必须能从 Pod 访问，并提供各自的凭据。本模板不预置日志后端、SMTP 服务器或 OIDC 提供方。可选的 AI 功能需要在部署完毕后于 Logchef 内配置提供方凭据。
 
@@ -47,7 +47,7 @@ Logchef 保存应用元数据、用户、团队、设置与审计记录，日志
 
 - **Logchef Deployment（`${{ defaults.app_name }}`）**：单副本，使用 `strategy: Recreate`，以固定版本 Logchef 镜像运行在容器端口 `8125/tcp`。Pod 使用 UID 与 GID `1000`、`fsGroup: 1000`、`RuntimeDefault` seccomp，禁用权限提升，移除全部 Linux capabilities，并卸载 ServiceAccount Token。
 - **SQLite 元数据卷（`${{ defaults.app_name }}-data`）**：仅在 `enable_postgres=false` 时创建；在 `openebs-backup` 上创建 1Gi ReadWriteOnce PersistentVolumeClaim，并挂载到 `/data`。Logchef 将 SQLite 数据库保存在 `/data/local.db`。
-- **KubeBlocks PostgreSQL 16.4 集群（`${{ defaults.app_name }}-pg`）**：仅在 `enable_postgres=true` 时创建；包含一个 `postgresql` 组件，在 `openebs-backup` 上使用 1Gi ReadWriteOnce 数据卷。连接信息读取自自动生成的 `${{ defaults.app_name }}-pg-conn-credential` Secret。专用 ServiceAccount、Role 与 RoleBinding 供 KubeBlocks 控制器使用。
+- **KubeBlocks PostgreSQL 16.4 集群（`${{ defaults.app_name }}-pg`）**：仅在 `enable_postgres=true` 时创建；包含一个 `postgresql` 组件，在 `openebs-backup` 上使用 1Gi ReadWriteOnce 数据卷。连接信息读取自自动生成的 `${{ defaults.app_name }}-pg-conn-credential` Secret。KubeBlocks 自动管理最小权限的数据库 Pod RBAC（绑定 `kubeblocks-cluster-pod-role` 的 `kb-<cluster>`），并在删除集群时自动清理。
 - **`pg-init` Job（`${{ defaults.app_name }}-pg-init`）**：仅在 PostgreSQL 模式创建；通过 `pg_isready` 等待 PostgreSQL 就绪，在数据库不存在时创建 `logchef` 数据库，并验证到该数据库的连接。它使用官方 PostgreSQL 16.4 Alpine 镜像，最多重试 10 次，并在完成 600 秒后回收 Job 对象。
 - **`wait-for-database` init 容器**：仅在 PostgreSQL 模式下位于 Logchef Pod 内；使用 `psql` 轮询 `logchef` 数据库，直到数据库可访问后才放行应用容器启动。
 - **应用 Service（`${{ defaults.app_name }}`）**：ClusterIP Service，对外暴露端口 `80/tcp`，并将流量转发至 Logchef 容器的 `http` 端口（`8125/tcp`）。

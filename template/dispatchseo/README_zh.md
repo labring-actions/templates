@@ -39,7 +39,7 @@ DispatchSEO 由 Next.js 16 控制台与 API 服务组成，底层通过 PostgRES
 - **App Deployment（`${{ defaults.app_name }}`）**：单副本 Next.js 16 独立服务，监听容器端口 `3000`，探针访问 `GET /api/health`。
 - **PostgREST Deployment（`${{ defaults.app_name }}-postgrest`）**：单副本 `postgrest/postgrest:v12.2.12`，监听内部端口 `3000`，配套 `wait-for-schema` 初始化容器与内部 `ClusterIP` Service（`${{ defaults.app_name }}-postgrest`）。
 - **Cron Deployment（`${{ defaults.app_name }}-cron`）**：单副本 BusyBox `crond`（`alpine:3.21`），从 `${{ defaults.app_name }}-cron` 挂载定时任务与脚本。
-- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 单副本数据库，配套 RBAC 与 `openebs-backup` 上的 `1Gi` `ReadWriteOnce` 数据卷。
+- **KubeBlocks PostgreSQL 集群（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 单副本数据库，由 KubeBlocks 自动管理最小权限 Pod RBAC，并使用 `openebs-backup` 上的 `1Gi` `ReadWriteOnce` 数据卷。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：使用 `postgres:16.4-alpine` 幂等创建 `dispatchseo` 数据库并导入 ConfigMap `${{ defaults.app_name }}-sql` 中内嵌的 `setup.sql`。
 - **ConfigMap**：`${{ defaults.app_name }}-sql`（固定版 `setup.sql`，约 176 KB）与 `${{ defaults.app_name }}-cron`（`crontab`、`hit.sh`、`entrypoint.sh`）。
 - **Service 与 Ingress（`${{ defaults.app_name }}`）**：`ClusterIP` 端口 `80` -> `3000`，自动托管 TLS 证书的 HTTPS Ingress，请求体上限 `32m`，超时 `300s`。

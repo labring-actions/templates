@@ -25,7 +25,7 @@ Windshift 提供看板、待办列表、迭代、路线图、仪表盘、自定�
 
 模板创建 Windshift StatefulSet、`prepare-data` 初始化容器、1Gi 持久卷、ClusterIP Service、HTTPS Ingress 和 Sealos App 入口。默认部署无需外部数据库、缓存或对象存储桶。
 
-`enable_postgresql` 选项创建 KubeBlocks PostgreSQL 16.4 集群、数据库初始化 Job、`wait-for-postgres` 初始化容器以及所需的 ServiceAccount 和角色绑定。`enable_s3_storage` 选项创建私有 Sealos `ObjectStorageBucket`，并向应用提供端点与凭据。两个选项可以独立启用。
+`enable_postgresql` 选项创建 KubeBlocks PostgreSQL 16.4 集群、数据库初始化 Job 和 `wait-for-postgres` 初始化容器（最小权限 Pod RBAC 由 KubeBlocks 自动管理并随集群删除清理）。`enable_s3_storage` 选项创建私有 Sealos `ObjectStorageBucket`，并向应用提供端点与凭据。两个选项可以独立启用。
 
 ### 部署依赖
 

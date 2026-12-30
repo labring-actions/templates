@@ -46,7 +46,6 @@ The generated Ingress supplies the public HTTPS origin used by `EPURE_PUBLIC_URL
 **Architecture Components:**
 
 - **Template CR (`Template/epure`)**: Defines the title, official site and repository, localized descriptions, README links, icon, screenshot, generated `app_name`, and generated `app_host`.
-- **Database RBAC (`${{ defaults.app_name }}-pg`)**: Creates a ServiceAccount, namespace-scoped Role, and RoleBinding for the KubeBlocks database components.
 - **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Runs PostgreSQL `16.4.0` with one replica, a `1Gi` ReadWriteOnce data claim on `openebs-backup`, and a generated connection Secret named `${{ defaults.app_name }}-pg-conn-credential`.
 - **Database initialization Job (`${{ defaults.app_name }}-pg-init`)**: Uses `postgres:16.4-alpine` to wait for PostgreSQL, create or update the `epure` login role, create the `epure` database when absent, and assign database ownership. It reads host, port, username, and password from the KubeBlocks connection Secret.
 - **Epure StatefulSet (`${{ defaults.app_name }}`)**: Runs one replica with `revisionHistoryLimit: 1` and fixed Launchpad minimum and maximum replica annotations. Its `wait-for-epure-database` init container verifies that the `epure` role can query the `epure` database before the application starts.

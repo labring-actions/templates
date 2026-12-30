@@ -23,7 +23,7 @@ Certo 是一个自托管的 Open Badges 3.0 与 W3C 可验证凭证平台，包�
 
 ## Certo 托管依赖
 
-- 一个具备足够容量的 Sealos 命名空间，用于运行一个前端 Deployment、一个后端 StatefulSet 与持久化存储。默认分支还会创建单副本 KubeBlocks PostgreSQL `16.4.0`、一个 `pg-init` Job 与 PostgreSQL RBAC 资源。
+- 一个具备足够容量的 Sealos 命名空间，用于运行一个前端 Deployment、一个后端 StatefulSet 与持久化存储。默认分支还会创建单副本 KubeBlocks PostgreSQL `16.4.0` 与一个 `pg-init` Job。
 - 默认托管 PostgreSQL 数据库与后端临时存储，或使用仅包含持久化应用卷的 SQLite 模式。PostgreSQL 模式使用一个 `1Gi` 数据库卷；两种模式都使用一个 `1Gi` `/app/.tmp` 卷。
 - `enable_s3_storage=false` 时，本地上传使用 `openebs-backup` 上的 `1Gi` ReadWriteOnce 卷。S3 模式改为创建 `publicRead` 的 `ObjectStorageBucket`。
 - 一个带 TLS 终结的生成公网 HTTPS 主机名。根路径 Ingress 将 `/` 路由到前端，并将 `/api`、`/admin`、`/uploads` 与 Strapi 支持路径路由到后端。
@@ -54,7 +54,6 @@ Certo 是一个自托管的 Open Badges 3.0 与 W3C 可验证凭证平台，包�
 - **条件对象存储（`ObjectStorageBucket/${{ defaults.app_name }}`）**：在 `enable_s3_storage=true` 时创建，策略为 `policy: publicRead`，带有实例标签，供 Strapi 将上传文件存入生成的 Sealos 桶。
 - **条件本地存储标记（`ConfigMap/${{ defaults.app_name }}-storage-mode`）**：在 `enable_s3_storage=false` 时创建，记录 `storageMode: local`，让本地上传分支在部署拓扑中保持明确。
 - **后端兼容 ConfigMap（`ConfigMap/${{ defaults.app_name }}-backend`）**：以只读方式覆盖固定后端镜像中的五个文件：幂等 `profiles.owner_id` 迁移、权限初始化、撤销列表服务、凭证服务与服务器入口 Hook。这些文件让 `v1.0.0` 镜像具备多租户所有权检查、撤销状态列表更新与权限初始化能力。
-- **PostgreSQL RBAC（`${{ defaults.app_name }}-pg`）**：仅在 PostgreSQL 模式创建。命名空间级的 ServiceAccount、Role 与 RoleBinding 带有 KubeBlocks 调谐所需的标签。
 - **KubeBlocks PostgreSQL Cluster（`${{ defaults.app_name }}-pg`）**：在 `use_postgresql=true` 时创建，采用 `postgresql-16.4.0`，运行一个 `postgresql` 副本，启用按主机名的 Preferred Pod 反亲和、`SharedNode` 租户策略、`terminationPolicy: Delete`、`disableExporter: true`，并在 `openebs-backup` 上使用 `1Gi` ReadWriteOnce `data` 卷。它保存 Profile、Achievement、Credential、用户、签发者密钥、撤销列表、审计记录与上传元数据。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：在 PostgreSQL 模式运行。它使用 `public.ecr.aws/docker/library/postgres:16.4-alpine`，以 UID/GID `70:70` 身份最多等待 PostgreSQL 480 秒，并在缺失时幂等创建 `certo` 数据库；配置 `activeDeadlineSeconds: 900`、`backoffLimit: 8` 与 `ttlSecondsAfterFinished: 300`。
 - **后端 StatefulSet（`${{ defaults.app_name }}-backend`）**：以单副本运行固定后端镜像，使用 UID/GID `1000:1000`，监听端口 `1337`。PostgreSQL 模式包含 `wait-for-postgres` 初始化容器，最多等待 360 秒确认 `certo` 数据库可连接。该 StatefulSet 挂载兼容 ConfigMap 与 `/app/.tmp` 卷，本地模式增加 `/app/public/uploads` 卷，并让所有探针调用 `GET /api/health`。
@@ -64,7 +63,7 @@ Certo 是一个自托管的 Open Badges 3.0 与 W3C 可验证凭证平台，包�
 - **根路径 TLS Ingress（`${{ defaults.app_name }}`）**：将同一 HTTPS 主机在 `/` 路由到前端，并将 `/api`、`/admin`、`/uploads`、`/content-manager`、`/content-type-builder`、`/upload`、`/users-permissions`、`/i18n`、`/email` 与 `/documentation` 路由到后端。它启用 HTTP 跳转 HTTPS、使用 `${{ SEALOS_CERT_SECRET_NAME }}`、允许 `32m` 请求体、设置 `64k` 缓冲区、配置 300 秒代理超时，并缓存 JS、CSS、GIF、JPEG 与 PNG 响应 30 天。
 - **Sealos App 入口（`${{ defaults.app_name }}`）**：创建名为 `Certo` 的 `link` App，使用 `displayType: normal`、生成 HTTPS URL 与模板 Logo，使其出现在 Launchpad、Desktop 与 Canvas。
 - **持久化卷**：PostgreSQL 模式创建一个 `1Gi` 数据库卷。所有模式都创建一个 `1Gi` `/app/.tmp` 卷用于 Strapi 运行数据，并在 SQLite 模式保存 `/app/.tmp/data.db`。本地上传模式增加一个 `1Gi` `/app/public/uploads` 卷；S3 模式以 `ObjectStorageBucket` 替代上传卷。
-- **运行时清单**：PostgreSQL 与本地模式包含一个前端 Deployment、一个带初始化容器的后端 StatefulSet、一个 PostgreSQL Cluster、一个 `pg-init` Job、PostgreSQL RBAC、两个 Service、一个 Ingress、一个 App 与三个 `1Gi` 卷。SQLite 与本地模式移除 PostgreSQL 资源并保留两个卷。S3 模式移除上传卷并增加一个对象存储桶。
+- **运行时清单**：PostgreSQL 与本地模式包含一个前端 Deployment、一个带初始化容器的后端 StatefulSet、一个 PostgreSQL Cluster、一个 `pg-init` Job、两个 Service、一个 Ingress、一个 App 与三个 `1Gi` 卷。SQLite 与本地模式移除 PostgreSQL 资源并保留两个卷。S3 模式移除上传卷并增加一个对象存储桶。
 
 **配置：**
 
@@ -220,7 +219,7 @@ curl -fsS -X POST "https://<app-host>.<Sealos 域名>/api/credentials/<record-id
 ### PostgreSQL 与 SQLite 模式
 
 - **PostgreSQL（`use_postgresql=true`）**：部署 KubeBlocks PostgreSQL `16.4.0`，使用 `1Gi` 卷保存 `certo` 数据库。`pg-init` 幂等创建数据库，`wait-for-postgres` 控制后端启动顺序。线上验证确认用户、Profile、Achievement、Credential、签发者密钥、撤销列表与上传元数据在 Pod 替换后仍保留在 PostgreSQL 中。
-- **SQLite（`use_postgresql=false`）**：设置 `DATABASE_CLIENT=sqlite`，并将数据库保存到持久化 `/app/.tmp` 卷上的 `/app/.tmp/data.db`。模板不创建 PostgreSQL Cluster、`pg-init` Job、PostgreSQL RBAC 或 `wait-for-postgres` 初始化容器。线上验证确认仅使用 SQLite 与本地上传卷时，管理员登录、用户、凭证签发、上传文件与删除后端 Pod 后的持久化均正常。
+- **SQLite（`use_postgresql=false`）**：设置 `DATABASE_CLIENT=sqlite`，并将数据库保存到持久化 `/app/.tmp` 卷上的 `/app/.tmp/data.db`。模板不创建 PostgreSQL Cluster、`pg-init` Job 或 `wait-for-postgres` 初始化容器。线上验证确认仅使用 SQLite 与本地上传卷时，管理员登录、用户、凭证签发、上传文件与删除后端 Pod 后的持久化均正常。
 
 在现有安装上修改 `use_postgresql` 会切换数据存储，模板不会迁移已有数据行。请在新建部署时选择目标模式，再导入或重新签发数据。
 

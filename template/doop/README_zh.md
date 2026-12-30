@@ -26,7 +26,7 @@ Doop 是围绕可分享画布与 HTML 画框构建的开源设计工作区。画
 - 位于 `linux/amd64` 节点上的 Sealos 命名空间，可容纳一个单副本 StatefulSet、一个 ClusterIP Service、两条 TLS Ingress、一个 App 入口、一个 ConfigMap 和一个 `1Gi` ReadWriteOnce PVC。已验证的默认规格为请求 `300m` CPU 与 `102Mi` 内存，限制为 `3` CPU 与 `1024Mi` 内存。
 - 命名空间中的 `openebs-backup` StorageClass 或兼容替代存储类。StatefulSet 卷声明名为 `vn-appvn-data`，生成 PVC `vn-appvn-data-<app-name>-0`，挂载到 `/app/data`。
 - 命名空间到可选外部模型账号、MCP 客户端、OAuth 登录提供方、Webhook 或 SMTP 的出站 HTTPS。核心编辑、本地 PGlite、本地上传与画框渲染无需任何外部 API Key。
-- 当 `enable_postgresql=true` 时，需要 KubeBlocks 的 `postgresql-16.4.0` 集群定义。该分支新增单副本 PostgreSQL 集群及其 `1Gi` 卷、`pg-init` Job、`wait-for-postgresql` init 容器，以及 ServiceAccount、Role、RoleBinding 资源。
+- 当 `enable_postgresql=true` 时，需要 KubeBlocks 的 `postgresql-16.4.0` 集群定义。该分支新增单副本 PostgreSQL 集群及其 `1Gi` 卷、`pg-init` Job 和 `wait-for-postgresql` init 容器。
 - 当 `enable_s3_storage=true` 时，需要 Sealos ObjectStorageBucket API 与私有桶。模板以 `private` 策略创建存储桶，通过生成的对象存储 Secret 注入凭据，并使用 path-style 请求访问。
 - 支持 WebSocket 与 iframe 的现代浏览器，用于画布编辑器与协作会话。公网 HTTPS 访问由两条 Sealos Ingress 提供：根路径 Ingress 承载网页与 API 流量，`/ws` Ingress 承载 WebSocket 升级流量。
 - 如需真实邮件验证与自助密码重置邮件，需要可选的 SMTP 凭据。未配置 SMTP 时，注册立即完成，密码重置链接写入 Pod 日志。
@@ -52,7 +52,7 @@ Doop 是围绕可分享画布与 HTML 画框构建的开源设计工作区。画
 - **StatefulSet（`${{ defaults.app_name }}`）**：运行一个副本，设置 `deploy.cloud.sealos.io/minReplicas: "1"`、`deploy.cloud.sealos.io/maxReplicas: "1"`、`revisionHistoryLimit: 1`、`serviceName: ${{ defaults.app_name }}`、30 秒终止宽限期和 `automountServiceAccountToken: false`。
 - **应用容器（`${{ defaults.app_name }}`）**：运行固定摘要的 Doop 镜像并执行 `node server/index.ts`，监听命名端口 `http`（`4400`），提供网页编辑器、JSON API、`/mcp`、`/i/` 画框渲染、`/a/` 素材与 `/ws` WebSocket 流量，并使用内置 `/usr/bin/chromium` 生成画框截图。
 - **持久卷声明模板（`vn-appvn-data`）**：在 `openebs-backup` 上请求 `1Gi` `ReadWriteOnce` 存储，挂载到 `/app/data`，生成 `vn-appvn-data-<app-name>-0`。默认分支将 PGlite 保存在 `/app/data/pg`，上传素材保存在 `/app/data/assets`。
-- **可选 PostgreSQL 资源（`enable_postgresql=true`）**：创建名为 `${{ defaults.app_name }}-pg` 的 KubeBlocks `Cluster`，使用 `postgresql-16.4.0`、一个副本、`openebs-backup` 上的 `1Gi` `ReadWriteOnce` 存储、关闭 exporter、`Noop` 切换策略、优先 Pod 反亲和、专用 ServiceAccount、Role 与 RoleBinding，以及 `${{ defaults.app_name }}-pg`、`${{ defaults.app_name }}-pg-postgresql` 两个 Service。`pg-init` Job 在数据库不存在时创建 `doop` 数据库，`wait-for-postgresql` init 容器等待 `doop` 数据库可执行 `SELECT 1` 后再启动应用容器。
+- **可选 PostgreSQL 资源（`enable_postgresql=true`）**：创建名为 `${{ defaults.app_name }}-pg` 的 KubeBlocks `Cluster`，使用 `postgresql-16.4.0`、一个副本、`openebs-backup` 上的 `1Gi` `ReadWriteOnce` 存储、关闭 exporter、`Noop` 切换策略、优先 Pod 反亲和、由 KubeBlocks 自动管理的 Pod RBAC，以及 `${{ defaults.app_name }}-pg`、`${{ defaults.app_name }}-pg-postgresql` 两个 Service。`pg-init` Job 在数据库不存在时创建 `doop` 数据库，`wait-for-postgresql` init 容器等待 `doop` 数据库可执行 `SELECT 1` 后再启动应用容器。
 - **可选对象存储（`enable_s3_storage=true`）**：创建名为 `${{ defaults.app_name }}` 的私有 `ObjectStorageBucket`，并通过生成的对象存储 Secret 注入 `BUCKET`、`ACCESS_KEY_ID`、`SECRET_ACCESS_KEY`、`ENDPOINT`、`REGION` 和 `S3_FORCE_PATH_STYLE=true`。
 - **存储模式 ConfigMap（`${{ defaults.app_name }}-storage-mode`）**：仅在关闭 S3 时创建，记录 `storageMode: local` 作为可见部署标记；上传文件依据空的 `BUCKET` 值写入 `/app/data/assets`。
 - **ClusterIP Service（`${{ defaults.app_name }}`）**：暴露名为 `http` 的 TCP 端口 `80`，转发到容器端口 `http`（`4400`）。

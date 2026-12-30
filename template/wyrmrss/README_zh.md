@@ -6,7 +6,7 @@ WyrmRSS 是一个面向 Web、移动端和桌面的自托管 RSS 阅读器与聚
 
 ## 关于托管 WyrmRSS
 
-模板会创建一个 server Deployment、一个 Web UI Deployment、一个 `pg-init` Job、一个带 `1Gi` 数据库声明的 KubeBlocks PostgreSQL `16.4.0` Cluster、数据库 RBAC、两个 ClusterIP Service、一个 TLS Ingress 和一个 Sealos 应用入口。Web UI 在端口 `3000` 上运行 nginx，提供 React 单页应用，并把 `/api` 请求（包括可选的 `/api/fever` 端点）代理到端口 `3001` 的 server Service。Rust server 在启动时执行数据库迁移，通过进程内 worker 轮询订阅源，提供 REST 与 Fever API，并把账户、会话、订阅源、文章、文件夹、偏好设置、Webhook 和主机凭据保存在 PostgreSQL 中。
+模板会创建一个 server Deployment、一个 Web UI Deployment、一个 `pg-init` Job、一个带 `1Gi` 数据库声明的 KubeBlocks PostgreSQL `16.4.0` Cluster、两个 ClusterIP Service、一个 TLS Ingress 和一个 Sealos 应用入口。Web UI 在端口 `3000` 上运行 nginx，提供 React 单页应用，并把 `/api` 请求（包括可选的 `/api/fever` 端点）代理到端口 `3001` 的 server Service。Rust server 在启动时执行数据库迁移，通过进程内 worker 轮询订阅源，提供 REST 与 Fever API，并把账户、会话、订阅源、文章、文件夹、偏好设置、Webhook 和主机凭据保存在 PostgreSQL 中。
 
 认证使用用户名和密码以及 HTTP-only 会话。全新部署没有默认账户或固定密码：界面显示 **Set up the owner account**，首个所有者需要输入 server 日志中打印的一次性 setup token。server 校验该令牌后创建管理员并关闭后续初始化。用户注册默认关闭；管理员可以在设置中开启注册、管理用户以及授予其他管理员权限。模板把 `WYRM_PUBLIC_URL` 设置为自动生成的 HTTPS 来源，并使用时区 `Asia/Shanghai`。
 
@@ -52,14 +52,13 @@ WyrmRSS 支持从站点或订阅源 URL 自动发现 feed、三种展示模式�
 - **数据库等待容器（`wait-for-postgresql`）**：以 UID/GID `70` 运行 `postgres:16.4-alpine`，在启动 server 前等待 `wyrm` 数据库和 `pg_trgm` 扩展可用。
 - **Web UI Deployment（`${{ defaults.app_name }}-ui`）**：运行一个 `ghcr.io/wyrmrss/wyrm-ui:0.43.1` 副本，设置 `revisionHistoryLimit: 1` 和固定单副本 Launchpad 注解，并包含一个容器。
 - **Web UI 容器（`${{ defaults.app_name }}-ui`）**：以非 root UID/GID/fsGroup `101` 运行，监听 `3000/tcp`，提供 React SPA 和静态资源，并把 API 流量代理到内部 server Service。
-- **PostgreSQL RBAC（`${{ defaults.app_name }}-pg`）**：为 KubeBlocks PostgreSQL 组件创建 ServiceAccount、命名空间级 Role 和 RoleBinding。
 - **KubeBlocks PostgreSQL Cluster（`${{ defaults.app_name }}-pg`）**：运行单副本 PostgreSQL `16.4.0`，设置 `terminationPolicy: Delete`，在 `openebs-backup` 上使用一个 `1Gi` ReadWriteOnce 声明，并生成名为 `${{ defaults.app_name }}-pg-conn-credential` 的连接 Secret。
 - **数据库初始化 Job（`${{ defaults.app_name }}-pg-init`）**：运行一个 `postgres:16.4-alpine` Pod，等待 PostgreSQL 就绪，以幂等方式创建 `wyrm` 数据库并启用 `pg_trgm` 扩展。Job 使用 `backoffLimit: 6` 和 `ttlSecondsAfterFinished: 600`。
 - **Server Service（`${{ defaults.app_name }}-server`）**：ClusterIP Service 发布端口 `3001/tcp`，转发到 server 容器的命名 `http` 端口，供内部 UI 代理流量使用。
 - **Web UI Service（`${{ defaults.app_name }}-ui`）**：ClusterIP Service 发布端口 `80/tcp`，转发到 UI 容器的命名 `http` 端口。
 - **根路径 Ingress（`${{ defaults.app_name }}-ui`）**：把 `https://<app-host>.<Sealos domain>` 发布到 UI Service，配置托管 TLS、HTTPS 跳转、`32m` 请求体上限、64k 请求和代理缓冲区、300 秒读写超时，以及常见脚本、样式和图片资源的 30 天缓存。
 - **Sealos 应用入口（`${{ defaults.app_name }}`）**：在 Launchpad 和 Sealos Desktop 中打开自动生成的 HTTPS 地址。
-- **运行时清单**：渲染后的部署包含两个 Deployment、两个 Pod、一个 `pg-init` Job 及其 Pod、一个 KubeBlocks Cluster 及其 PostgreSQL Pod、一个 PVC、两个应用 Service 与提供方创建的数据库 Service、一个 Ingress、一个应用入口、数据库 RBAC，以及提供方创建的 Secret 和 ConfigMap。模板不创建 Redis、消息队列或对象存储桶。
+- **运行时清单**：渲染后的部署包含两个 Deployment、两个 Pod、一个 `pg-init` Job 及其 Pod、一个 KubeBlocks Cluster 及其 PostgreSQL Pod、一个 PVC、两个应用 Service 与提供方创建的数据库 Service、一个 Ingress、一个应用入口，以及提供方创建的 Secret 和 ConfigMap。模板不创建 Redis、消息队列或对象存储桶。
 
 **配置：**
 
@@ -103,7 +102,7 @@ Sealos 是构建在 Kubernetes 上的 AI 辅助云操作系统，为自托管 Wy
 ## 部署指南
 
 1. 打开 [WyrmRSS 模板](https://sealos.io/products/app-store/wyrmrss) 并点击 **Deploy Now**。
-2. 保留自动生成的应用名和公网主机，然后提交部署。模板不需要凭据输入，会创建 server、UI、PostgreSQL、数据库 RBAC、初始化 Job、TLS Ingress 和应用入口。
+2. 保留自动生成的应用名和公网主机，然后提交部署。模板不需要凭据输入，会创建 server、UI、PostgreSQL、初始化 Job、TLS Ingress 和应用入口。
 3. 典型部署在 2-3 分钟内完成。在 Canvas 中查看 Deployment、Job、KubeBlocks Cluster、Pod、Service、Ingress 和 PVC。
 4. 等待 PostgreSQL Cluster 显示 `Running`，`pg-init` 显示 `Complete`，两个应用 Pod 显示 `1/1 Running` 且重启次数为零，并且 `1Gi` 声明显示 `Bound`。
 5. 在 Canvas 中打开 server Pod 日志，或在工作区命名空间中执行以下命令，复制 setup token：

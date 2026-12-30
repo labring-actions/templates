@@ -6,7 +6,7 @@ C³ CELERITY 是一个面向 Hysteria 2 与 Xray VLESS 代理服务器的自托�
 
 ## 关于 C³ CELERITY 托管
 
-此 Sealos 模板部署固定版本的 `clickdevtech/hysteria-panel:1.6.33` 控制面板，同时创建一个单副本 KubeBlocks MongoDB `8.0.4` Cluster 和一个由 Redis 与 Sentinel 各一个副本组成、采用复制拓扑的 KubeBlocks Redis `7.2.7` Cluster。模板创建一个应用 StatefulSet、两套数据库 RBAC、两个 KubeBlocks Cluster、一个 ClusterIP Service、两个 TLS Ingress、一个 App 入口，以及 `openebs-backup` 上的五个 `1Gi` ReadWriteOnce 持久化卷。
+此 Sealos 模板部署固定版本的 `clickdevtech/hysteria-panel:1.6.33` 控制面板，同时创建一个单副本 KubeBlocks MongoDB `8.0.4` Cluster 和一个由 Redis 与 Sentinel 各一个副本组成、采用复制拓扑的 KubeBlocks Redis `7.2.7` Cluster。模板创建一个应用 StatefulSet、两个 KubeBlocks Cluster、一个 ClusterIP Service、两个 TLS Ingress、一个 App 入口，以及 `openebs-backup` 上的五个 `1Gi` ReadWriteOnce 持久化卷。
 
 公网根路径 `/` 是 CELERITY 设计的伪装 Nginx 欢迎页，控制面板位于 `/panel`。首次访问 `/panel` 会重定向至 `/panel/login`，当 MongoDB 数据库中尚无管理员时显示首个管理员初始化表单。初始化完成后，面板会进入 `/panel/wizard`，可以配置节点或跳过向导后进入主控制台。模板不预置管理员账号，也不提供自动密码恢复。
 
@@ -43,14 +43,14 @@ C³ CELERITY 是一个面向 Hysteria 2 与 Xray VLESS 代理服务器的自托�
 **架构组件：**
 
 - **Template CR（`Template/celerity-panel`）**：声明 `C³ CELERITY` 标题、官网 `https://celerity.help`、GitHub 仓库、作者 `ClickDevTech`、中英文描述、Logo、官网截图、中英文 README 链接、`dev-ops` 与 `tool` 分类、自动生成的 `app_name` 与 `app_host` 默认值，以及自动生成的 `encryption_key` 与 `session_secret` 默认值。模板不定义面向用户的输入。
-- **MongoDB RBAC 与 Cluster（`${{ defaults.app_name }}-mongo`）**：创建一个命名空间级 ServiceAccount、Role 与 RoleBinding，以及一个 `apps.kubeblocks.io/v1alpha1` 类型的 Cluster，使用 `componentDef: mongodb` 与 `serviceVersion: 8.0.4`。`mongodb` 组件运行一个副本，启用优先 Pod 反亲和、`SharedNode` 租户策略与 `terminationPolicy: Delete`，并在 `openebs-backup` 上声明一个 `1Gi` ReadWriteOnce `data` 持久化卷。
-- **Redis RBAC 与 Cluster（`${{ defaults.app_name }}-redis`）**：创建一个命名空间级 ServiceAccount、Role 与 RoleBinding，以及一个使用 `clusterDefinitionRef: redis`、`topology: replication` 与 `terminationPolicy: Delete` 的 `apps.kubeblocks.io/v1alpha1` Cluster。该 Cluster 声明一个 `redis` 组件（`componentDef: redis-7`、`serviceVersion: 7.2.7`、`switchPolicy.type: Noop`、`enabledLogs: [running]`）和一个 `redis-sentinel` 组件（`componentDef: redis-sentinel-7`、`serviceVersion: 7.2.7`）。两个组件各运行一个副本，并在 `openebs-backup` 上各自拥有独立的 `1Gi` ReadWriteOnce `data` 持久化卷。
+- **MongoDB Cluster（`${{ defaults.app_name }}-mongo`）**：创建一个 `apps.kubeblocks.io/v1alpha1` 类型的 Cluster，使用 `componentDef: mongodb` 与 `serviceVersion: 8.0.4`，其最小权限 Pod RBAC 由 KubeBlocks 自动管理。`mongodb` 组件运行一个副本，启用优先 Pod 反亲和、`SharedNode` 租户策略与 `terminationPolicy: Delete`，并在 `openebs-backup` 上声明一个 `1Gi` ReadWriteOnce `data` 持久化卷。
+- **Redis Cluster（`${{ defaults.app_name }}-redis`）**：创建一个使用 `clusterDefinitionRef: redis`、`topology: replication` 与 `terminationPolicy: Delete` 的 `apps.kubeblocks.io/v1alpha1` Cluster，其最小权限 Pod RBAC 由 KubeBlocks 自动管理。该 Cluster 声明一个 `redis` 组件（`componentDef: redis-7`、`serviceVersion: 7.2.7`、`switchPolicy.type: Noop`、`enabledLogs: [running]`）和一个 `redis-sentinel` 组件（`componentDef: redis-sentinel-7`、`serviceVersion: 7.2.7`）。两个组件各运行一个副本，并在 `openebs-backup` 上各自拥有独立的 `1Gi` ReadWriteOnce `data` 持久化卷。
 - **应用 StatefulSet（`${{ defaults.app_name }}`）**：以加固方式运行一个 `clickdevtech/hysteria-panel:1.6.33@sha256:27d3e34038d5ffe1606e2bad2e3f5eedf4fa407398bcfd4de04fe2eb719b8f61` 副本，配置 `imagePullPolicy: IfNotPresent`、`revisionHistoryLimit: 1`、`automountServiceAccountToken: false`、`allowPrivilegeEscalation: false`、丢弃全部 Linux Capability，并启用 `RuntimeDefault` seccomp。容器监听命名端口 `http`（`3000`），将 StatefulSet 的两个卷模板分别挂载到 `/app/data` 与 `/app/backups`。
 - **应用 Service（`${{ defaults.app_name }}`）**：ClusterIP Service 将端口 `80` 映射到 StatefulSet 的 `http` 端口（`3000`），供两个 Ingress 使用。
 - **根路径 TLS Ingress（`${{ defaults.app_name }}`）**：将 `https://<app_host>.<SEALOS_CLOUD_DOMAIN>` 的 `/` 转发到应用 Service，强制 TLS 跳转，使用 `${{ SEALOS_CERT_SECRET_NAME }}`，允许 `32m` 请求体，设置 300 秒代理超时，并为静态图片添加缓存响应头。
 - **WebSocket TLS Ingress（`${{ defaults.app_name }}-ws`）**：在同一生成域名上，将 `/ws` 以 `backend-protocol: WS`、TLS 跳转、共享证书 Secret 与 3600 秒代理读写超时转发到应用 Service。
 - **Sealos App 入口（`${{ defaults.app_name }}`）**：创建一个 `link` 类型、名称为 `C³ CELERITY`、`displayType: normal` 的 App，使用生成的 HTTPS URL，使模板出现在 Launchpad、Desktop 与 Canvas。
-- **持久化卷与运行时清单**：StatefulSet 的卷模板创建挂载到 `/app/data` 的 `vn-appvn-data` 与挂载到 `/app/backups` 的 `vn-appvn-backups`；MongoDB、Redis 与 Redis Sentinel 各自创建一个 `data` 持久化卷。完整模板包含一个 Template、两个 ServiceAccount、两个 Role、两个 RoleBinding、两个 KubeBlocks Cluster、一个 StatefulSet、五个 `1Gi` ReadWriteOnce 持久化卷、一个 Service、两个 Ingress 与一个 App 入口。
+- **持久化卷与运行时清单**：StatefulSet 的卷模板创建挂载到 `/app/data` 的 `vn-appvn-data` 与挂载到 `/app/backups` 的 `vn-appvn-backups`；MongoDB、Redis 与 Redis Sentinel 各自创建一个 `data` 持久化卷。完整模板包含一个 Template、两个 KubeBlocks Cluster、一个 StatefulSet、五个 `1Gi` ReadWriteOnce 持久化卷、一个 Service、两个 Ingress 与一个 App 入口。
 
 **配置：**
 

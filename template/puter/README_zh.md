@@ -22,7 +22,7 @@ Puter 提供桌面式 Web 界面，用户可以在其中管理文件、打开应
 
 ## Puter 托管依赖
 
-模板包含 Puter StatefulSet、配置初始化容器、DynamoDB Local sidecar、Nginx 代理 sidecar、1Gi 应用数据卷、ClusterIP Service、HTTPS Ingress 和 Sealos App 入口。默认路径还会创建私有 `ObjectStorageBucket`；可选 MySQL 路径会创建 KubeBlocks MySQL 集群、ServiceAccount、Role、RoleBinding 和连接 Secret。
+模板包含 Puter StatefulSet、配置初始化容器、DynamoDB Local sidecar、Nginx 代理 sidecar、1Gi 应用数据卷、ClusterIP Service、HTTPS Ingress 和 Sealos App 入口。默认路径还会创建私有 `ObjectStorageBucket`；可选 MySQL 路径会创建 KubeBlocks MySQL 集群和连接 Secret（最小权限数据库 Pod RBAC 由 KubeBlocks 自动管理）。
 
 ### 部署依赖
 

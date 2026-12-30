@@ -49,7 +49,6 @@ MiroTalk WEB 是 MiroTalk 套件的 Web 控制平面。默认 `backend/config.js
 **架构组件：**
 
 - **Template CR（`Template/mirotalkwebrtc`）**：声明 `MiroTalk WEB` 标题、官网 `https://webrtc.mirotalk.com`、GitHub 仓库、作者 `miroslavpejic85`、中英文描述、Logo、截图、双语 README 链接与 `tool` 分类。模板自动生成唯一的 `app_name` 与 `app_host`（`mirotalkwebrtc-${{ random(8) }}`），以及 64 字符的 `jwt_key` 与 `api_secret_key` 默认值。
-- **MongoDB RBAC（`${{ defaults.app_name }}-mongo`）**：创建一个命名空间级 ServiceAccount、Role 与 RoleBinding，并带有 KubeBlocks 要求的 `sealos-db-provider-cr`、`app.kubernetes.io/instance` 与 `app.kubernetes.io/managed-by` 标签。
 - **KubeBlocks MongoDB Cluster（`${{ defaults.app_name }}-mongo`）**：声明使用 `componentDef: mongodb` 与版本 `8.0.4` 的 `apps.kubeblocks.io/v1alpha1` Cluster，运行一个 `mongodb` 副本，启用优先 Pod 反亲和、`SharedNode` 租户策略、`terminationPolicy: Delete`，并在 `openebs-backup` 上声明一个 `1Gi` ReadWriteOnce `data` 卷。
 - **应用 ConfigMap（`${{ defaults.app_name }}`）**：在路径派生键 `vn-srcvn-backendvn-configvn-js` 中保存完整的 `backend/config.js` 文件。该文件配置公网源地址、MiroTalk P2P/SFU/C2C/BRO/CME/RND 链接、英文界面默认值、禁用分析、禁用 SaaS 模式、默认禁用服务端邮件以及运维方法律元数据。
 - **应用 Deployment（`${{ defaults.app_name }}`）**：以 UID/GID `1000:1000` 加固运行一个 `mirotalk/webrtc@sha256:419815131052a4fc96a9b9f4291c1ac7b06b1e16b01c4364285d87e83ae47fb7` 副本，配置 `fsGroup: 1000`、`fsGroupChangePolicy: OnRootMismatch`、`seccompProfile: RuntimeDefault`、`automountServiceAccountToken: false`、`allowPrivilegeEscalation: false`、丢弃全部 Linux Capability 以及 `revisionHistoryLimit: 1`。名为 `${{ defaults.app_name }}` 的主容器监听命名端口 `http`（`9000`）。
@@ -58,7 +57,7 @@ MiroTalk WEB 是 MiroTalk 套件的 Web 控制平面。默认 `backend/config.js
 - **应用 Service（`${{ defaults.app_name }}`）**：ClusterIP Service 暴露端口 `80`，转发到 Deployment 的命名端口 `http`（`9000`），供 Ingress 与集群内调用使用。
 - **根路径 TLS Ingress（`${{ defaults.app_name }}`）**：将 `https://<app_host>.<SEALOS_CLOUD_DOMAIN>` 的 `/` 前缀转发到应用 Service，强制 HTTP 跳转 HTTPS，使用 `${{ SEALOS_CERT_SECRET_NAME }}`，允许 `32m` 请求体，设置 64k 缓冲区、300 秒代理读写超时，并对静态资源添加 30 天缓存。
 - **Sealos App 入口（`${{ defaults.app_name }}`）**：创建一个名称为 `MiroTalk WEB`、类型为 `link`、`displayType: normal` 的 App，使用生成的 HTTPS URL 与模板 Logo，使应用出现在 Launchpad、Desktop 与 Canvas。
-- **运行时清单**：包含一个 Template、一个 ServiceAccount、一个 Role、一个 RoleBinding、一个 KubeBlocks MongoDB Cluster、一个 ConfigMap、一个带一个初始化容器与一个应用容器的 Deployment、一个 `1Gi` MongoDB 卷、一个 Service、一个 Ingress 与一个 App 入口。
+- **运行时清单**：包含一个 Template、一个 KubeBlocks MongoDB Cluster、一个 ConfigMap、一个带一个初始化容器与一个应用容器的 Deployment、一个 `1Gi` MongoDB 卷、一个 Service、一个 Ingress 与一个 App 入口。
 
 **配置：**
 

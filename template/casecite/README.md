@@ -33,8 +33,8 @@ To prevent unauthorized takeover on a fresh deployment, self-service registratio
 **Architecture Components:**
 
 - **StatefulSet (`${{ defaults.app_name }}`)**: Single-replica unified CaseCite container (nginx on port `80` proxying `/api/*` to Uvicorn on `127.0.0.1:8000` running as `appuser`), with a `wait-for-pg` init container verifying `casecite_app` connectivity before startup.
-- **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` single-replica database with RBAC (`ServiceAccount`, `Role`, `RoleBinding`) and `1Gi` `ReadWriteOnce` storage on `openebs-backup`.
-- **KubeBlocks Redis Cluster (`${{ defaults.app_name }}-redis`)**: Managed `redis-7.2.7` replication cluster (`redis` + `redis-sentinel`, verified `maxmemory-policy: noeviction` for token revocations and lockout counters) with RBAC and `1Gi` `ReadWriteOnce` volumes.
+- **KubeBlocks PostgreSQL Cluster (`${{ defaults.app_name }}-pg`)**: Managed `postgresql-16.4.0` single-replica database with KubeBlocks-managed pod RBAC and `1Gi` `ReadWriteOnce` storage on `openebs-backup`.
+- **KubeBlocks Redis Cluster (`${{ defaults.app_name }}-redis`)**: Managed `redis-7.2.7` replication cluster (`redis` + `redis-sentinel`, verified `maxmemory-policy: noeviction` for token revocations and lockout counters) with KubeBlocks-managed pod RBAC and `1Gi` `ReadWriteOnce` volumes.
 - **Database Init Job (`${{ defaults.app_name }}-pg-init`)**: Uses `postgres:16.4-alpine` to idempotently create database `casecite` and non-superuser role `casecite_app` (`NOSUPERUSER NOBYPASSRLS`) owning both `casecite` and schema `public`.
 - **Persistent Volume (`vn-appvn-data`)**: `1Gi` `ReadWriteOnce` PVC mounted at `/app/data` for encrypted uploads, embedded ChromaDB vectors, audit logs, and user settings.
 - **Service (`${{ defaults.app_name }}`)**: `ClusterIP` Service forwarding port `80` to container port `http` (`80`).

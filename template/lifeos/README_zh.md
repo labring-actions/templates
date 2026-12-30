@@ -6,7 +6,7 @@ LifeOS 是一个开源、自托管的个人生活操作系统，将习惯、SMAR
 
 ## 关于 LifeOS 托管
 
-模板创建一个加固的 LifeOS StatefulSet、一个 `wait-for-mysql` 初始化容器、一个 KubeBlocks MySQL `ac-mysql-8.0.30-1` Cluster、一个 `mysql-init` Job、一组 ServiceAccount/Role/RoleBinding、一个 ClusterIP Service、一个 TLS Ingress、一个 Sealos App 入口，以及基于 `openebs-backup` 的两个 `1Gi` ReadWriteOnce 卷。应用在端口 `80` 上使用 Apache、PHP 8.3 和 Laravel 13 提供浏览器工作区与 REST API，使用 KubeBlocks 生成的凭据连接 MySQL，并把用户上传文件保存在 `/data/attachments`。
+模板创建一个加固的 LifeOS StatefulSet、一个 `wait-for-mysql` 初始化容器、一个 KubeBlocks MySQL `ac-mysql-8.0.30-1` Cluster、一个 `mysql-init` Job、一个 ClusterIP Service、一个 TLS Ingress、一个 Sealos App 入口，以及基于 `openebs-backup` 的两个 `1Gi` ReadWriteOnce 卷。应用在端口 `80` 上使用 Apache、PHP 8.3 和 Laravel 13 提供浏览器工作区与 REST API，使用 KubeBlocks 生成的凭据连接 MySQL，并把用户上传文件保存在 `/data/attachments`。
 
 必填输入 `admin_username` 与 `admin_password` 仅在数据库尚无 `app_credentials` 记录时初始化首位管理员。初始账户拥有首个私有工作区，后续可在 **设置 → 账户** 中创建其他管理员。每个账户都拥有相互隔离的目标、习惯、任务、Kanban 看板、财务记录、笔记、偏好与附件。模板生成稳定的 64 字符 `LIFEOS_SECRET_KEY`，用于加密保存可选的邮箱应用密码与 AI 提供方密钥。
 
@@ -53,7 +53,6 @@ LifeOS 是一个开源、自托管的个人生活操作系统，将习惯、SMAR
 **架构组件：**
 
 - **Template CR（`Template/lifeos`）**：声明 `LifeOS` 标题、官网、GitHub 仓库、中英文描述、SVG 图标、官网截图、README 链接、`tool` 分类、生成的 `app_name`、`app_host` 与 64 字符 `lifeos_secret_key`，以及必填的 `admin_username` 和 `admin_password` 输入。
-- **MySQL RBAC（`<app>-mysql`）**：为 KubeBlocks 数据库控制器创建 ServiceAccount、Role 与 RoleBinding，并标记为 `<app>-mysql` 数据库提供方资源。
 - **KubeBlocks MySQL Cluster（`<app>-mysql`）**：运行一个名为 `mysql` 的 `ac-mysql-8.0.30-1` 组件，采用优先 Pod 反亲和、单副本、`SharedNode` 租户策略、启用监控、`terminationPolicy: Delete`，并在 `openebs-backup` 上使用一个 `1Gi` ReadWriteOnce `data` 卷。组件请求 `50m / 51Mi`，上限 `500m / 512Mi`。KubeBlocks 向 Job 和 StatefulSet 提供 MySQL DNS 与生成的连接凭据。
 - **数据库初始化 Job（`<app>-mysql-init`）**：使用固定的 `mysql:8.0.30` 客户端镜像等待 `mysqladmin ping`，创建 `utf8mb4` 与 `utf8mb4_unicode_ci` 的 `lifeos` 数据库并验证其 schema 存在。Job 最多重试 `8` 次，活跃截止时间为 `900` 秒，完成后保留 Job 元数据 `300` 秒。容器以 UID/GID `999:999` 运行，移除全部 capabilities，禁用 ServiceAccount Token 挂载，并仅从 `<app>-mysql-conn-credential` 读取数据库凭据。
 - **LifeOS StatefulSet（`<app>`）**：固定运行一个副本，`serviceName` 与生成名称一致，`revisionHistoryLimit: 1`，Launchpad 最小与最大副本注解均为 `1`，禁用 ServiceAccount Token 挂载，`terminationGracePeriodSeconds: 30`，并使用 `RuntimeDefault` seccomp。Pod 以 UID/GID `33:33`、`fsGroup: 33` 和 `fsGroupChangePolicy: OnRootMismatch` 运行，并设置非特权端口 sysctl 为 `0`，使 Apache 能绑定端口 `80`。
@@ -63,7 +62,7 @@ LifeOS 是一个开源、自托管的个人生活操作系统，将习惯、SMAR
 - **应用 Service（`<app>`）**：ClusterIP Service 暴露名为 `http` 的 `80/tcp` 端口，并转发到 LifeOS 容器的端口 `80`。
 - **根路径 Ingress（`<app>`）**：使用托管通配符 TLS 证书发布 `https://<app_host>.<Sealos 域名>`，启用 HTTP 到 HTTPS 跳转、`32m` 请求体上限、64k 请求与代理缓冲区、HTTP/1.1 后端代理、禁用缓冲、300 秒读写超时，并为 JavaScript、CSS、GIF、JPEG 和 PNG 资源配置 30 天缓存规则。
 - **Sealos App 入口（`<app>`）**：名为 `LifeOS` 的 `link` App 可从 Launchpad、Sealos Desktop 和 Canvas 打开生成的 HTTPS 地址。
-- **运行时资源清单**：一个 Template CR、一组 MySQL ServiceAccount/Role/RoleBinding、一个带 `1Gi` 数据卷的 KubeBlocks MySQL Cluster、一个 `mysql-init` Job、一个包含 `wait-for-mysql` 与 LifeOS 容器的 StatefulSet、一个 `1Gi` 附件卷、一个 ClusterIP Service、一个 TLS Ingress 和一个 App 入口。可选邮件、AI、API、MCP 和浏览器通知集成不会额外创建 Pod。
+- **运行时资源清单**：一个 Template CR、一个带 `1Gi` 数据卷的 KubeBlocks MySQL Cluster、一个 `mysql-init` Job、一个包含 `wait-for-mysql` 与 LifeOS 容器的 StatefulSet、一个 `1Gi` 附件卷、一个 ClusterIP Service、一个 TLS Ingress 和一个 App 入口。可选邮件、AI、API、MCP 和浏览器通知集成不会额外创建 Pod。
 
 **配置：**
 

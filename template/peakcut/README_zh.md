@@ -24,7 +24,7 @@ PeakCut 在容器内本地转写语音，将转写文本发送到你所配置的
 
 - 一个运行在 `linux/amd64` 节点上的 Sealos 命名空间，需容纳一个单副本 StatefulSet、两个 `1Gi` ReadWriteOnce PVC、一个 ClusterIP Service、一个 TLS Ingress 和一个 App 入口。已验证的主容器请求 `300m` CPU 和 `204Mi` 内存，上限为 `3` CPU 和 `2048Mi` 内存。
 - 命名空间内的 `openebs-backup` StorageClass 或兼容替代项。StatefulSet 会创建 `vn-data-<app-name>-0`（挂载到 `/data`）和 `vn-models-<app-name>-0`（挂载到 `/models`），每个请求 `1Gi`。
-- 启用 `enable_postgresql=true` 时，需要额外容纳 KubeBlocks PostgreSQL 16.4 集群（`50m` CPU / `51Mi` 内存请求，`500m` CPU / `512Mi` 内存上限）、其 `1Gi` 数据库卷、`<app-name>-pg-init` Job、`wait-for-postgresql` init 容器，以及命名空间级 ServiceAccount、Role 和 RoleBinding 资源。
+- 启用 `enable_postgresql=true` 时，需要额外容纳 KubeBlocks PostgreSQL 16.4 集群（`50m` CPU / `51Mi` 内存请求，`500m` CPU / `512Mi` 内存上限）、其 `1Gi` 数据库卷、`<app-name>-pg-init` Job 和 `wait-for-postgresql` init 容器。
 - 访问 `github.com` 以下载英文语音模型，添加阿拉伯语时访问 Hugging Face，访问所配置的 AI 服务地址，以及剪辑链接时访问受支持的视频站点。可选的发布、Google 登录或 SMTP 功能还需访问对应服务。
 - 支持现代 JavaScript 的浏览器，用于注册、`/app` 工作区和 `/admin` 控制台。无需鉴权的健康检查 `GET /healthz` 返回 `{"ok":true}`。
 - 真实切片生成与直播录制需要 AI 服务密钥和模型 ID。模板即使未配置密钥也能完成部署并提供界面，之后可在 AI 页面保存凭据。`custom` 服务还需要兼容 OpenAI 的基础地址。
@@ -56,11 +56,10 @@ PeakCut 在容器内本地转写语音，将转写文本发送到你所配置的
 - **ClusterIP Service（`${{ defaults.app_name }}`）**：暴露名为 `http` 的 TCP `80` 端口，并转发到容器端口 `http`（`8765`）。
 - **TLS Ingress（`${{ defaults.app_name }}`）**：使用 `${{ SEALOS_CERT_SECRET_NAME }}` 发布 `https://<app-host>.<Sealos domain>`，启用 HTTP 到 HTTPS 重定向、`32m` 请求体限制、`64k` 客户端请求体和代理缓冲区、`64k` 请求头缓冲区与四个 `128k` 大请求头、300 秒代理读写超时，并对 `.js`、`.css`、`.gif`、`.jpg`、`.jpeg` 和 `.png` 资源设置 30 天缓存。
 - **Sealos App 入口（`${{ defaults.app_name }}`）**：创建名为 `PeakCut` 的 `link` App，使用 `displayType: normal`、生成的 HTTPS 地址和模板图标。
-- **可选 PostgreSQL RBAC（`<app-name>-pg`）**：PostgreSQL 分支会为 KubeBlocks Cluster 创建名为 `${{ defaults.app_name }}-pg` 的 ServiceAccount、命名空间级 Role 和 RoleBinding。
 - **可选 KubeBlocks Cluster（`<app-name>-pg`）**：使用 `postgresql-16.4.0`，一个 PostgreSQL 副本，优先 Pod 反亲和，`terminationPolicy: Delete`，`disableExporter: true`，在 `openebs-backup` 上请求 `1Gi` ReadWriteOnce `data` 卷，并设置 `50m` CPU / `51Mi` 内存请求和 `500m` CPU / `512Mi` 内存上限。
 - **可选数据库初始化 Job（`<app-name>-pg-init`）**：以 UID/GID `70` 运行 `public.ecr.aws/docker/library/postgres:16.4-alpine`，等待 `pg_isready`，在数据库不存在时创建 `peakcut`，使用 `backoffLimit: 8`、`activeDeadlineSeconds: 900` 和 `ttlSecondsAfterFinished: 300`，资源为 `50m` CPU / `12Mi` 内存请求与 `500m` / `128Mi` 上限。
 - **可选等待 init 容器（`wait-for-postgresql`）**：启用 PostgreSQL 时在 StatefulSet 中运行，等待针对 `peakcut` 数据库的 `SELECT 1` 成功，使用同一 `postgres:16.4-alpine` 镜像和 UID/GID `70`，并沿用 Job 的 `50m` / `12Mi` 到 `500m` / `128Mi` 资源规格。
-- **运行资源清单**：默认分支创建一个 StatefulSet、一个主容器、两个 PVC、一个 ClusterIP Service、一个 TLS Ingress 和一个 App 入口。PostgreSQL 分支额外增加一个 ServiceAccount、Role、RoleBinding、Cluster、Job 和等待 init 容器。模板不创建 Redis、ObjectStorageBucket、ConfigMap、HorizontalPodAutoscaler 或静态 Secret；启用 PostgreSQL 时由 KubeBlocks 创建连接 Secret。
+- **运行资源清单**：默认分支创建一个 StatefulSet、一个主容器、两个 PVC、一个 ClusterIP Service、一个 TLS Ingress 和一个 App 入口。PostgreSQL 分支额外增加一个 Cluster、Job 和等待 init 容器（最小权限 Pod RBAC 由 KubeBlocks 自动管理并随集群删除清理）。模板不创建 Redis、ObjectStorageBucket、ConfigMap、HorizontalPodAutoscaler 或静态 Secret；启用 PostgreSQL 时由 KubeBlocks 创建连接 Secret。
 
 **配置：**
 
@@ -141,16 +140,15 @@ kubectl -n <namespace> exec statefulset/<app-name> -c <app-name> -- \
 
 安装后的英文模型在 `/models` 中约占 `631MiB`，临时压缩包清理后 `/data` 会回到几 MB。首次下载前请确保 `/data` 至少有约 `500MiB` 空闲空间。
 9. 从侧栏打开 AI 页面，选择服务商，填写模型 ID 和 API 密钥并保存。使用 `ai_provider=custom` 时还需填写 `ai_base_url`。在配置可用服务商与密钥前，页面显示 **Not set up**，切片创建保持禁用。本次验证确认了 AI 配置页面，未提交真实服务商密钥。
-10. 完成后删除不再需要的 Sealos Instance 和保留 PVC。PostgreSQL 分支还需删除 KubeBlocks Cluster、初始化 Job 和 RBAC 资源：
+10. 完成后删除不再需要的 Sealos Instance 和保留 PVC。PostgreSQL 分支还需删除 KubeBlocks Cluster 和初始化 Job：
 
 ```bash
 kubectl -n <namespace> delete pvc vn-data-<app-name>-0 vn-models-<app-name>-0
 kubectl -n <namespace> delete cluster <app-name>-pg
 kubectl -n <namespace> delete job <app-name>-pg-init
-kubectl -n <namespace> delete serviceaccount,role,rolebinding <app-name>-pg
 ```
 
-删除 PVC 会永久移除其中的数据。KubeBlocks Cluster 使用 `terminationPolicy: Delete`，删除集群也会移除其 PostgreSQL 存储。
+删除 PVC 会永久移除其中的数据。KubeBlocks Cluster 使用 `terminationPolicy: Delete`，删除集群也会移除其 PostgreSQL 存储及 KubeBlocks 自动管理的 RBAC 资源。
 
 ## 访问 PeakCut 与首次登录
 

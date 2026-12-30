@@ -22,7 +22,7 @@ The default SQLite mode is compact and works well for personal installations. En
 
 ## Dependencies for Databasement Hosting
 
-The template includes the Databasement StatefulSet, migration init container, `1Gi` persistent volume, Service, HTTPS Ingress, and Sealos App entry. The PostgreSQL option adds KubeBlocks RBAC, a PostgreSQL cluster, and a database creation Job.
+The template includes the Databasement StatefulSet, migration init container, `1Gi` persistent volume, Service, HTTPS Ingress, and Sealos App entry. The PostgreSQL option adds a KubeBlocks PostgreSQL cluster and a database creation Job.
 
 ### Deployment Dependencies
 

@@ -35,7 +35,7 @@ OneUptime 是一款一体化开源可观测平台，集可用性监控、状态�
 
 ### 架构组件
 
-- **KubeBlocks PostgreSQL（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 集群（含 ServiceAccount/Role/RoleBinding 及 `1Gi` `openebs-backup` 卷），存储用户、项目、监控项、事件与状态页元数据。
+- **KubeBlocks PostgreSQL（`${{ defaults.app_name }}-pg`）**：托管 `postgresql-16.4.0` 集群（由 KubeBlocks 自动管理 Pod RBAC，含 `1Gi` `openebs-backup` 卷），存储用户、项目、监控项、事件与状态页元数据。
 - **PostgreSQL 初始化 Job（`${{ defaults.app_name }}-pg-init`）**：运行 `public.ecr.aws/docker/library/postgres:16.4-alpine` 等待数据库就绪并幂等创建 `oneuptimedb` 库。
 - **KubeBlocks Redis（`${{ defaults.app_name }}-redis`）**：托管 `redis-7.2.7` 复制集群（`redis` + `redis-sentinel`，各 `1Gi`），承接 BullMQ 队列、分布式锁与缓存。
 - **ClickHouse ConfigMap、StatefulSet 与 Service（`${{ defaults.app_name }}-clickhouse`）**：运行 `clickhouse/clickhouse-server:26.7.38.18`，内置 ClickHouse Keeper（`9181`/`9182`）、6 小时系统日志 TTL 规则、内存上限（服务上限 `768MiB`）、HTTP `8123`、TCP `9000` 及 `1Gi` `/var/lib/clickhouse`。
