@@ -1,6 +1,6 @@
 # 在 Sealos 上部署和托管 LibreDB Studio
 
-LibreDB Studio 是一款开源数据库 IDE，可直接在浏览器中查询和管理 PostgreSQL、MySQL、SQLite、MongoDB 等数据源。此模板会在 Sealos Cloud 上部署 LibreDB Studio 0.14.1，并配置 HTTPS 入口、持久化服务端存储、健康检查和部署时创建的管理员账号。
+LibreDB Studio 是一款开源数据库 IDE，可直接在浏览器中查询和管理 PostgreSQL、MySQL、SQLite、MongoDB 等数据源。此模板会在 Sealos Cloud 上部署 LibreDB Studio 2.9.0，并配置 HTTPS 入口、持久化服务端存储、健康检查和部署时创建的管理员账号。
 
 ![LibreDB Studio 截图](https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/libredb-studio/website-screenshot.webp)
 
@@ -21,7 +21,7 @@ PostgreSQL 选项保存 LibreDB Studio 的连接配置、收藏查询等应用�
 
 模板包含可用部署所需的运行组件：
 
-- **LibreDB Studio**：`ghcr.io/libredb/libredb-studio:0.14.1`
+- **LibreDB Studio**：`ghcr.io/libredb/libredb-studio:2.9.0`
 - **默认 SQLite 存储**：`/app/data/libredb-storage.db`，使用 1 GiB 应用 PVC
 - **可选 PostgreSQL 存储**：KubeBlocks 托管的 `postgresql-16.4.0`，使用 1 GiB 数据 PVC
 - **HTTPS 入口**：通过 Sealos Service、Ingress 和 App 资源暴露 `3000` 端口
@@ -45,7 +45,7 @@ PostgreSQL 选项保存 LibreDB Studio 的连接配置、收藏查询等应用�
 
 **资源基线：**
 
-Sealos 实测确认应用的稳定最低档位为 `100m` CPU 和 `128Mi` 内存。PostgreSQL 初始化容器和 Job 使用相同档位；可选 PostgreSQL 集群使用 `500m` CPU 和 `512Mi` 内存。两种存储模式均通过冷启动、管理员登录、页面操作、服务端存储写读、查询执行和重启持久化验证。
+应用档位为 CPU 上限 `100m`、CPU 请求 `10m`，内存上限 `512Mi`、内存请求 `160Mi`。模板原先的 `128Mi` 上限容纳不下该应用。以下为本地容器实测，并非集群实测，版本 2.9.0，容器内存 `512Mi`，使用 SQLite 存储：`/api/db/health` 在启动后 2 秒响应，远在启动探针 60 秒的允许范围之内，容器稳定在约 175Mi。自 2.9.0 起，服务器不再使用固定堆大小，而是取容器内存的一半，因此 `512Mi` 对应 V8 堆上限 280Mi（256Mi 老生代，加上镜像使用的 24Mi 新生代）。`160Mi` 请求按上述稳定值设定，而不是按上限所覆盖的最坏情况；它偏离了本仓库通常取上限十分之一的做法，因为 `51Mi` 的请求会远低于容器实际占用。集群数值可能不同，因为 Pod 只保证 `10m` CPU，而这里使用的是 `100m`，这也会拖慢启动。PostgreSQL 初始化容器和 Job 仍为 `100m` CPU 与 `128Mi` 内存，未重新测量。可选的 PostgreSQL 集群使用 `500m` CPU 与 `512Mi` 内存，同样未重新测量。
 
 **安全默认值：**
 
@@ -60,7 +60,7 @@ Sealos 将 Kubernetes 部署、网络、存储和可视化运维集中在同一�
 - **即时 HTTPS 访问**：部署完成后自动获得公网域名。
 - **App Launchpad 与 Canvas 运维**：通过资源卡片查看工作负载、日志、存储和网络。
 - **AI 辅助变更**：在 Canvas 对话中描述资源或配置调整。
-- **按量使用资源**：从实测最低档位起步，随实际负载扩容。
+- **按量使用资源**：从模板自带的档位起步，随实际负载扩容。
 
 ## 部署指南
 
@@ -77,10 +77,10 @@ Sealos 将 Kubernetes 部署、网络、存储和可视化运维集中在同一�
 
 1. 打开系统生成的应用地址。
 2. 在 `/login` 页面输入已配置的管理员邮箱和密码。
-3. 点击 **Sign In**，进入管理概览页。
+3. 点击 **Sign in**，进入管理概览页。
 4. 选择 **Editor**，添加数据库连接并执行查询。
 
-建议将部署凭据保存到密码管理器。需要更换凭据时，可在 Canvas 中修改 LibreDB Studio StatefulSet 的环境变量，然后重启工作负载。
+建议将部署凭据保存到密码管理器。本模板使用服务端存储，自 0.18.0 起账号保存在数据库中，`ADMIN_PASSWORD` 只在首次启动时写入。之后再修改该变量并重启不会改变密码。如需更换密码，请把 `ADMIN_PASSWORD` 设为新值，并在 Canvas 中为 LibreDB Studio StatefulSet 添加 `ADMIN_PASSWORD_RESET=true`，重启工作负载，然后删除 `ADMIN_PASSWORD_RESET`，以免每次启动都重新应用。
 
 ## 配置
 
@@ -96,17 +96,17 @@ Sealos 将 Kubernetes 部署、网络、存储和可视化运维集中在同一�
 
 模板保持一个 LibreDB Studio 副本，可在 Canvas 中纵向扩容。并发会话或大型结果集增加时，可提升应用 CPU 和内存。应用状态增长时，可按存储模式扩展应用 PVC 或 PostgreSQL 数据 PVC。
 
-多副本架构需要 PostgreSQL 服务端存储，并需复核会话处理和应用运行方式。当前模板采用已经验证的单副本拓扑。
+多副本架构需要 PostgreSQL 服务端存储，并需复核会话处理和应用运行方式。当前模板采用单副本拓扑。
 
 ## 故障排查
 
 ### 登录凭据校验失败
 
-确认邮箱和密码与部署时填写的值一致。在 StatefulSet 资源卡片中检查 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`，应用目标值后重启工作负载。
+确认邮箱和密码与部署时填写的值一致。服务端存储下密码保存在数据库中，仅在 StatefulSet 资源卡片中修改 `ADMIN_PASSWORD` 并不生效：请同时添加 `ADMIN_PASSWORD_RESET=true`，重启工作负载，然后删除该变量。若存储的密码与环境变量不一致，Pod 日志会在每次启动时发出警告。
 
 ### 应用页面仍在启动
 
-在 Canvas 中检查 LibreDB Studio StatefulSet。PostgreSQL 模式还需确认 PostgreSQL 集群状态为 `Running`，并且 `-pg-init` Job 已进入 `Complete`。
+在 Canvas 中检查 LibreDB Studio StatefulSet。PostgreSQL 模式还需确认 PostgreSQL 集群状态为 `Running`，并且 `-pg-init` Job 已进入 `Complete`。若 Pod 反复重启，请检查是否被 OOM 终止：在本模板此前采用的 `128Mi` 上限下，上文那组登录测试的四次运行均在启动后不久被 OOM 终止，退出码 137。若要把内存上限调到现在的 `512Mi` 以下，请考虑这一点。
 
 ### 重启后缺少已保存的设置
 
