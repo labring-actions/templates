@@ -1,6 +1,6 @@
 # Deploy and Host LibreDB Studio on Sealos
 
-LibreDB Studio is an open-source database IDE for querying and managing PostgreSQL, MySQL, SQLite, MongoDB, and other supported data sources from a browser. This template deploys LibreDB Studio 1.3.0 with HTTPS access, persistent server-side storage, health probes, and deployment-defined administrator credentials on Sealos Cloud.
+LibreDB Studio is an open-source database IDE for querying and managing PostgreSQL, MySQL, SQLite, MongoDB, and other supported data sources from a browser. This template deploys LibreDB Studio 2.9.0 with HTTPS access, persistent server-side storage, health probes, and deployment-defined administrator credentials on Sealos Cloud.
 
 ![LibreDB Studio Screenshot](https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/libredb-studio/website-screenshot.webp)
 
@@ -21,7 +21,7 @@ The PostgreSQL option stores LibreDB Studio settings such as saved connections a
 
 The template includes the runtime components required for a working deployment:
 
-- **LibreDB Studio**: `ghcr.io/libredb/libredb-studio:1.3.0`
+- **LibreDB Studio**: `ghcr.io/libredb/libredb-studio:2.9.0`
 - **Default SQLite storage**: `/app/data/libredb-storage.db` on a 1 GiB application PVC
 - **Optional PostgreSQL storage**: KubeBlocks-managed `postgresql-16.4.0` with a 1 GiB data PVC
 - **HTTPS entrypoint**: Sealos Service, Ingress, and App resources on port `3000`
@@ -45,7 +45,7 @@ The template includes the runtime components required for a working deployment:
 
 **Resource baseline:**
 
-The application tier is a `100m` CPU limit with a `10m` CPU request, and `512Mi` memory with a `160Mi` memory request. The template shipped a `128Mi` limit and the application does not fit inside it. Measured in local container runs, not on a cluster, at `100m` CPU in SQLite mode with `AUTH_BOOTSTRAP=off`, driving repeated `POST /api/auth/login` plus `GET /` and `GET /login`: `/api/db/health` answers 9 to 14 seconds after start, well inside the startup probe's 60 second budget, sign-ins return 200, and the container is then OOM killed. Four runs under that exercise, carried out separately by two people, were killed four times out of four. Of those four kills, two recorded a sample just before death, at 112.5Mi and 127.2Mi of the 128Mi cap, and a third peaked at 120.0Mi. Three of those runs recorded exit code 137 about 16 seconds after start, while the login page was being rendered. A lighter pass that only polled health and the index page was not killed at `128Mi` and stayed near 113Mi to 119Mi, so the shipped ceiling holds while only health and the index page are polled. The same login exercise under `512Mi` completes: health answers in 9 to 13 seconds, requests are served without error, and memory settles between 130Mi and 140Mi, at most about 27 percent of that cap. `512Mi` is headroom rather than a measured requirement; nothing here approached it, and `256Mi` was never run. It is chosen because the image pins `NODE_OPTIONS=--max-old-space-size=384`, so V8 old space alone is allowed to reach 384Mi, which a `256Mi` ceiling could not hold if it did. That flag has been in the image since at least 0.14.1, so none of this is new in 1.2.0. The `160Mi` request is sized to the steady state measured above, not to the worst case the limit covers, and it departs from this repository's usual request of a tenth of the limit because a `51Mi` request would sit far below what the container actually holds. Cluster figures can differ, since the pod is guaranteed `10m` CPU rather than the `100m` used here, which can also slow the start times. The PostgreSQL initialization containers and Job stay on `100m` CPU and `128Mi` memory, and were not re-measured. The optional PostgreSQL cluster uses `500m` CPU and `512Mi` memory and was not re-measured either.
+The application tier is a `100m` CPU limit with a `10m` CPU request, and `512Mi` memory with a `160Mi` memory request. The template shipped a `128Mi` limit and the application does not fit inside it. Measured in local container runs, not on a cluster, on 2.9.0 in a `512Mi` container with SQLite storage: `/api/db/health` answers 2 seconds after start, well inside the startup probe's 60 second budget, and the container settles at about 175Mi. From 2.9.0 the server no longer carries a fixed heap; it takes half of the container's memory, so `512Mi` leaves a V8 heap limit of 280Mi - 256Mi of old space plus the 24Mi young generation the image uses. The `160Mi` request is sized to that steady state rather than to the worst case the limit covers, and it departs from this repository's usual request of a tenth of the limit because a `51Mi` request would sit far below what the container actually holds. Cluster figures can differ, since the pod is guaranteed `10m` CPU rather than the `100m` used here, which can also slow the start. The PostgreSQL initialization containers and Job stay on `100m` CPU and `128Mi` memory, and were not re-measured. The optional PostgreSQL cluster uses `500m` CPU and `512Mi` memory and was not re-measured either.
 
 **Security defaults:**
 

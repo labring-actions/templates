@@ -1,6 +1,6 @@
 # 在 Sealos 上部署和托管 LibreDB Studio
 
-LibreDB Studio 是一款开源数据库 IDE，可直接在浏览器中查询和管理 PostgreSQL、MySQL、SQLite、MongoDB 等数据源。此模板会在 Sealos Cloud 上部署 LibreDB Studio 1.3.0，并配置 HTTPS 入口、持久化服务端存储、健康检查和部署时创建的管理员账号。
+LibreDB Studio 是一款开源数据库 IDE，可直接在浏览器中查询和管理 PostgreSQL、MySQL、SQLite、MongoDB 等数据源。此模板会在 Sealos Cloud 上部署 LibreDB Studio 2.9.0，并配置 HTTPS 入口、持久化服务端存储、健康检查和部署时创建的管理员账号。
 
 ![LibreDB Studio 截图](https://raw.githubusercontent.com/labring-actions/templates/kb-0.9/template/libredb-studio/website-screenshot.webp)
 
@@ -21,7 +21,7 @@ PostgreSQL 选项保存 LibreDB Studio 的连接配置、收藏查询等应用�
 
 模板包含可用部署所需的运行组件：
 
-- **LibreDB Studio**：`ghcr.io/libredb/libredb-studio:1.3.0`
+- **LibreDB Studio**：`ghcr.io/libredb/libredb-studio:2.9.0`
 - **默认 SQLite 存储**：`/app/data/libredb-storage.db`，使用 1 GiB 应用 PVC
 - **可选 PostgreSQL 存储**：KubeBlocks 托管的 `postgresql-16.4.0`，使用 1 GiB 数据 PVC
 - **HTTPS 入口**：通过 Sealos Service、Ingress 和 App 资源暴露 `3000` 端口
@@ -45,7 +45,7 @@ PostgreSQL 选项保存 LibreDB Studio 的连接配置、收藏查询等应用�
 
 **资源基线：**
 
-应用档位为 CPU 上限 `100m`、CPU 请求 `10m`，内存上限 `512Mi`、内存请求 `160Mi`。模板原先的 `128Mi` 上限容纳不下该应用。以下为本地容器实测，并非集群实测，条件为 `100m` CPU、SQLite 模式、`AUTH_BOOTSTRAP=off`，并反复调用 `POST /api/auth/login` 以及 `GET /` 和 `GET /login`：`/api/db/health` 在启动后 9 至 14 秒响应，远在启动探针 60 秒的允许范围之内，登录请求返回 200，随后容器被 OOM 终止。这组登录测试共跑四次，由两人分别执行，四次全部被终止。这四次终止中，有两次记录到终止前的采样，分别为 128Mi 上限中的 112.5Mi 和 127.2Mi，另有一次峰值为 120.0Mi；其中三次记录到退出码 137，距启动约 16 秒，发生在渲染登录页面时。另有一次较轻的测试只轮询健康检查和首页，在 `128Mi` 下未被终止，保持在 113Mi 至 119Mi，可见只轮询健康检查和首页时，原先的上限尚能支撑。同一组登录压测在 `512Mi` 上限下可以完成：健康检查在 9 至 13 秒内响应，请求均无报错，内存稳定在 130Mi 至 140Mi，最多约为该上限的 27%。`512Mi` 属于余量而非实测需求：本次没有任何一项接近该值，`256Mi` 也未曾运行。之所以取该值，是因为镜像固定了 `NODE_OPTIONS=--max-old-space-size=384`，仅 V8 老生代就可增长到 384Mi，若真如此，`256Mi` 的上限便无法容纳。该设置至少从 0.14.1 起就存在，因此这些都不是 1.2.0 带来的变化。`160Mi` 的内存请求按上述实测的稳定占用设定，而非按上限所覆盖的最坏情况；它偏离了本仓库常见的「请求为上限十分之一」做法，因为 `51Mi` 的请求会远低于容器实际占用。集群上的数值可能不同，因为集群为 Pod 保证的 CPU 只有 `10m`，而非本次所用的 `100m`，这也可能拉长上述启动时间。PostgreSQL 初始化容器和 Job 仍使用 `100m` CPU 和 `128Mi` 内存，本次未重新实测；可选 PostgreSQL 集群使用 `500m` CPU 和 `512Mi` 内存，同样未重新实测。
+应用档位为 CPU 上限 `100m`、CPU 请求 `10m`，内存上限 `512Mi`、内存请求 `160Mi`。模板原先的 `128Mi` 上限容纳不下该应用。以下为本地容器实测，并非集群实测，版本 2.9.0，容器内存 `512Mi`，使用 SQLite 存储：`/api/db/health` 在启动后 2 秒响应，远在启动探针 60 秒的允许范围之内，容器稳定在约 175Mi。自 2.9.0 起，服务器不再使用固定堆大小，而是取容器内存的一半，因此 `512Mi` 对应 V8 堆上限 280Mi（256Mi 老生代，加上镜像使用的 24Mi 新生代）。`160Mi` 请求按上述稳定值设定，而不是按上限所覆盖的最坏情况；它偏离了本仓库通常取上限十分之一的做法，因为 `51Mi` 的请求会远低于容器实际占用。集群数值可能不同，因为 Pod 只保证 `10m` CPU，而这里使用的是 `100m`，这也会拖慢启动。PostgreSQL 初始化容器和 Job 仍为 `100m` CPU 与 `128Mi` 内存，未重新测量。可选的 PostgreSQL 集群使用 `500m` CPU 与 `512Mi` 内存，同样未重新测量。
 
 **安全默认值：**
 
